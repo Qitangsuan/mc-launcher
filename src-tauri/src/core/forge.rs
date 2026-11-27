@@ -23,6 +23,39 @@ const NEOFORGE_METADATA: &str =
     "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml";
 const NEOFORGE_MAVEN: &str = "https://maven.neoforged.net/releases/net/neoforged/neoforge";
 
+// ── 国内镜像 ──
+//
+// 官方 maven 在国内网络下：NeoForge 直接超时，Forge 拉 209 KB 要 77 秒。
+// BMCLAPI 的 /maven 是统一代理，同样的文件 0.8 秒，installer jar（5.7 MB）也代理。
+// 策略：镜像优先，失败回落官方。
+const FORGE_MAVEN_MIRROR: &str = "https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge";
+const NEOFORGE_MAVEN_MIRROR: &str =
+    "https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge";
+const FORGE_METADATA_MIRROR: &str =
+    "https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/maven-metadata.xml";
+const NEOFORGE_METADATA_MIRROR: &str =
+    "https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/maven-metadata.xml";
+
+/// 依次尝试镜像和官方源，返回第一个能拿到的文本。
+async fn fetch_text(
+    client: &reqwest::Client,
+    mirror: &str,
+    official: &str,
+) -> Result<String, String> {
+    let mut last_err = String::from("未知错误");
+    for url in [mirror, official] {
+        match client.get(url).send().await {
+            Ok(resp) if resp.status().is_success() => match resp.text().await {
+                Ok(text) => return Ok(text),
+                Err(e) => last_err = format!("读取失败: {e}"),
+            },
+            Ok(resp) => last_err = format!("HTTP {}", resp.status()),
+            Err(e) => last_err = format!("连接失败: {e}"),
+        }
+    }
+    Err(last_err)
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoaderVersions {
@@ -50,21 +83,9 @@ fn push_log(app: &AppHandle, message: &str) {
 pub async fn list_forge_versions(game_version: &str) -> Result<LoaderVersions, String> {
     let client = reqwest::Client::new();
 
-    let resp = client
-        .get(FORGE_METADATA)
-        .send()
+    let text = fetch_text(&client, FORGE_METADATA_MIRROR, FORGE_METADATA)
         .await
         .map_err(|e| format!("获取 Forge 版本清单失败: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!(
-            "获取 Forge 版本清单失败：HTTP {}",
-            resp.status()
-        ));
-    }
-    let text = resp
-        .text()
-        .await
-        .map_err(|e| format!("读取 Forge 版本清单失败: {e}"))?;
 
     let prefix = format!("{game_version}-");
     let mut all: Vec<String> = Vec::new();
@@ -129,8 +150,74 @@ fn version_key(v: &str) -> Vec<u32> {
         .collect()
 }
 
+/// NeoForge 1.20.1 是历史遗留：
+///   - artifact 叫 `net.neoforged:forge`（不是 `neoforge`）
+///   - 版本号带游戏版本前缀：`1.20.1-47.1.7`
+///   - installer 文件名是 `forge-...-installer.jar`（不是 `neoforge-...`）
+const NEOFORGE_LEGACY_MAVEN: &str = "https://maven.neoforged.net/releases/net/neoforged/forge";
+const NEOFORGE_LEGACY_MAVEN_MIRROR: &str =
+    "https://bmclapi2.bangbang93.com/maven/net/neoforged/forge";
+const NEOFORGE_LEGACY_METADATA: &str =
+    "https://maven.neoforged.net/releases/net/neoforged/forge/maven-metadata.xml";
+const NEOFORGE_LEGACY_METADATA_MIRROR: &str =
+    "https://bmclapi2.bangbang93.com/maven/net/neoforged/forge/maven-metadata.xml";
+
+/// 1.20.1 的 NeoForge 列表查询。
+///
+/// 目前 `list_neoforge_versions` 不会走到这里（1.20.1 直接返回降级提示），
+/// 因为 BMCLAPI 没代理 net.neoforged:forge 这个 artifact（jar/pom 都 403），
+/// 官方源国内又连不上。留着这段是因为 metadata 本身是通的，
+/// 哪天镜像补上了，把上面那个分支改回 `return list_neoforge_legacy().await;` 即可。
+#[allow(dead_code)]
+async fn list_neoforge_legacy() -> Result<LoaderVersions, String> {
+    let client = reqwest::Client::new();
+    let text = fetch_text(
+        &client,
+        NEOFORGE_LEGACY_METADATA_MIRROR,
+        NEOFORGE_LEGACY_METADATA,
+    )
+    .await
+    .map_err(|e| format!("获取 NeoForge(1.20.1) 版本列表失败: {e}"))?;
+
+    let mut all = Vec::new();
+    for segment in text.split("<version>").skip(1) {
+        let Some(end) = segment.find("</version>") else {
+            continue;
+        };
+        let full = &segment[..end];
+        if let Some(loader) = full.strip_prefix("1.20.1-") {
+            if !loader.is_empty() {
+                all.push(loader.to_string());
+            }
+        }
+    }
+
+    if all.is_empty() {
+        return Err("NeoForge 没有为 1.20.1 提供版本".into());
+    }
+
+    all.sort_by(|a, b| version_key(a).cmp(&version_key(b)));
+    let latest = all.last().cloned();
+    Ok(LoaderVersions {
+        latest,
+        recommended: None,
+        all,
+    })
+}
+
 /// 查某个游戏版本可用的 NeoForge 版本
 pub async fn list_neoforge_versions(game_version: &str) -> Result<LoaderVersions, String> {
+    if game_version == "1.20.1" {
+        // 1.20.1 的 NeoForge 挂在 net.neoforged:forge 这个老 artifact 下：
+        //   官方 maven 国内连不上（超时），BMCLAPI 也没代理它（jar 和 pom 都 403）。
+        //   列表能查到也没意义，装不了，直接劝退。
+        return Err(
+            "NeoForge 1.20.1 的安装包国内下不了（BMCLAPI 未代理，官方源连不上）。\
+             1.20.1 请装 Forge。"
+                .into(),
+        );
+    }
+
     // NeoForge 版本号规则：21.1.66 对应 MC 1.21.1，21.0.x 对应 MC 1.21
     let parts: Vec<&str> = game_version.split('.').collect();
     if parts.len() < 2 {
@@ -143,16 +230,9 @@ pub async fn list_neoforge_versions(game_version: &str) -> Result<LoaderVersions
     };
 
     let client = reqwest::Client::new();
-    let resp = client
-        .get(NEOFORGE_METADATA)
-        .send()
+    let text = fetch_text(&client, NEOFORGE_METADATA_MIRROR, NEOFORGE_METADATA)
         .await
         .map_err(|e| format!("获取 NeoForge 版本列表失败: {e}"))?;
-
-    let text = resp
-        .text()
-        .await
-        .map_err(|e| format!("读取 NeoForge 版本列表失败: {e}"))?;
 
     let mut all = Vec::new();
     for segment in text.split("<version>").skip(1) {
@@ -195,14 +275,28 @@ pub async fn install(
 
     let before = list_version_dirs(game_dir);
 
-    // 1. 下载 installer
-    let (url, file_name) = if neoforge {
+    // 1. 下载 installer（镜像优先，官方兜底）
+    let (mirror_url, official_url, file_name) = if neoforge && game_version == "1.20.1" {
+        // NeoForge 1.20.1 legacy：artifact 是 net/neoforged/forge，版本号要拼回 "1.20.1-47.1.7"
+        let full = format!("1.20.1-{loader_version}");
         (
+            format!("{NEOFORGE_LEGACY_MAVEN_MIRROR}/{full}/forge-{full}-installer.jar"),
+            format!("{NEOFORGE_LEGACY_MAVEN}/{full}/forge-{full}-installer.jar"),
+            format!("forge-{full}-installer.jar"),
+        )
+    } else if neoforge {
+        (
+            format!(
+                "{NEOFORGE_MAVEN_MIRROR}/{loader_version}/neoforge-{loader_version}-installer.jar"
+            ),
             format!("{NEOFORGE_MAVEN}/{loader_version}/neoforge-{loader_version}-installer.jar"),
             format!("neoforge-{loader_version}-installer.jar"),
         )
     } else {
         (
+            format!(
+                "{FORGE_MAVEN_MIRROR}/{game_version}-{loader_version}/forge-{game_version}-{loader_version}-installer.jar"
+            ),
             format!(
                 "{FORGE_MAVEN}/{game_version}-{loader_version}/forge-{game_version}-{loader_version}-installer.jar"
             ),
@@ -224,23 +318,23 @@ pub async fn install(
             .build()
             .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))?;
 
-        let resp = client
-            .get(&url)
-            .send()
-            .await
-            .map_err(|e| format!("下载 installer 失败: {e}"))?;
-
-        if !resp.status().is_success() {
-            return Err(format!(
-                "下载 installer 失败：HTTP {}（地址 {url}）",
-                resp.status()
-            ));
+        let mut downloaded: Option<Vec<u8>> = None;
+        let mut last_err = String::from("未知错误");
+        for url in [&mirror_url, &official_url] {
+            match client.get(url).send().await {
+                Ok(resp) if resp.status().is_success() => match resp.bytes().await {
+                    Ok(b) => {
+                        downloaded = Some(b.to_vec());
+                        break;
+                    }
+                    Err(e) => last_err = format!("读取失败: {e}（{url}）"),
+                },
+                Ok(resp) => last_err = format!("HTTP {}（{url}）", resp.status()),
+                Err(e) => last_err = format!("连接失败: {e}（{url}）"),
+            }
         }
-
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| format!("读取 installer 失败: {e}"))?;
+        let bytes = downloaded
+            .ok_or_else(|| format!("下载 installer 失败：{last_err}"))?;
         std::fs::write(&installer_path, &bytes)
             .map_err(|e| format!("写入 installer 失败: {e}"))?;
     }
