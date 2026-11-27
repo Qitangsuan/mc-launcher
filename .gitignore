@@ -9,3 +9,9 @@ src-tauri/target
 *.csv
 *.bak
 
+
+# 本地证书与内部任务包
+*.cer
+*.pfx
+任务包/
+

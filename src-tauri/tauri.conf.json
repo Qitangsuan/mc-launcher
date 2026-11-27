@@ -36,7 +36,8 @@
     "windows": {
       "nsis": {
         "installMode": "perMachine"
-      }
+      },
+      "signCommand": "C:\\mcsign\\signtool.exe sign /sha1 7CD1B8CDC439503F49DC4021764DAE8DFA5509F5 /fd SHA256 /td SHA256 %1"
     }
   }
 }
