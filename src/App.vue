@@ -350,45 +350,54 @@ async function installFabric() {
   }
 }
 
-async function installForge() {
+async function installLoader(kind: "forge" | "neoforge") {
   const v = selected.value;
   if (!v || installingId.value || !isTauri) return;
-  installingId.value = v.id;
-  status.value = "正在装 Forge";
-  pushLog(`查询 ${v.gameVersion} 的加载器版本`);
 
-  let useNeo = false;
+  const label = kind === "neoforge" ? "NeoForge" : "Forge";
+  const listCmd = kind === "neoforge" ? "list_neoforge_versions" : "list_forge_versions";
+
+  installingId.value = v.id;
+  status.value = `正在装 ${label}`;
+  pushLog(`查询 ${v.gameVersion} 的 ${label} 版本`);
+
   let data: LoaderVersions;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    data = await invoke<LoaderVersions>("list_forge_versions", {
-      gameVersion: v.gameVersion,
-    });
+    data = await invoke<LoaderVersions>(listCmd, { gameVersion: v.gameVersion });
   } catch (e) {
-    pushLog("Forge 无此版本，改试 NeoForge：" + String(e));
-    useNeo = true;
-    const { invoke } = await import("@tauri-apps/api/core");
-    data = await invoke<LoaderVersions>("list_neoforge_versions", {
-      gameVersion: v.gameVersion,
-    });
+    // 后端的错误通常已经说清楚了（比如 1.20.1 的 NeoForge 国内下不了），直接透给用户
+    const msg = String(e).replace(/^Error:\s*/, "");
+    pushLog(`${label} 不可用：${msg}`);
+    showToast(msg.length > 46 ? `${label} 不可用，看日志` : msg);
+    installingId.value = "";
+    return;
   }
 
   const target = data.recommended ?? data.latest ?? data.all[data.all.length - 1];
-  pushLog(`准备安装 ${useNeo ? "NeoForge" : "Forge"} ${target}`);
+  if (!target) {
+    pushLog(`${label} 没有可用版本`);
+    showToast(`没有可用的 ${label} 版本`);
+    installingId.value = "";
+    return;
+  }
+
+  pushLog(`准备安装 ${label} ${target}`);
 
   try {
     const { invoke } = await import("@tauri-apps/api/core");
     const newId = await invoke<string>("install_forge", {
       gameVersion: v.gameVersion,
       loaderVersion: target,
-      neoforge: useNeo,
+      neoforge: kind === "neoforge",
     });
     pushLog(`安装完成：${newId}`);
     await loadVersions();
     selectedId.value = newId;
-    showToast(`${useNeo ? "NeoForge" : "Forge"} 安装完成`);
+    showToast(`${label} 安装完成`);
   } catch (e) {
-    pushLog("Forge 安装失败: " + String(e));
+    pushLog(`${label} 安装失败: ` + String(e));
+    showToast(`${label} 安装失败`);
   } finally {
     installingId.value = "";
     progress.value = null;
@@ -591,10 +600,19 @@ onMounted(async () => {
               v-if="selected && selected.loader === 'vanilla'"
               class="ghostbtn"
               :disabled="!!installingId"
-              @click="installForge"
+              @click="installLoader('forge')"
             >
               <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
               装 Forge
+            </button>
+            <button
+              v-if="selected && selected.loader === 'vanilla'"
+              class="ghostbtn"
+              :disabled="!!installingId"
+              @click="installLoader('neoforge')"
+            >
+              <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+              装 NeoForge
             </button>
             <button class="ghostbtn" @click="openMods">
               <svg viewBox="0 0 24 24">
@@ -629,7 +647,7 @@ onMounted(async () => {
               <p class="hero-note">
                 {{
                   selected.loader === "vanilla"
-                    ? "原版实例，文件已就绪。可安装 Fabric 或 Forge 加载器以使用模组。"
+                    ? "原版实例，文件已就绪。可安装 Fabric / Forge / NeoForge 加载器以使用模组。"
                     : `${loaderLabel(selected.loader)} 加载器已就绪，文件完整性校验通过，可直接启动。`
                 }}
               </p>

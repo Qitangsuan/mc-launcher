@@ -138,10 +138,15 @@ mod tests {
     use super::*;
     use crate::core::version::Library;
 
-    /// 每个测试用独立的临时目录，避免并行时互相踩
+    /// 每个测试用独立的临时目录，避免并行时互相踩。
+    ///
+    /// 不用 `std::env::temp_dir()`：这个环境里 cargo test 进程拿到的 TEMP
+    /// 可能是不可写的（os error 5），而 `target/` 下一定是可写的。
     fn temp_dir(tag: &str) -> PathBuf {
-        let mut dir = std::env::temp_dir();
-        dir.push(format!("mc_launcher_test_{}_{}", std::process::id(), tag));
+        let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        dir.push("target");
+        dir.push("test-temp");
+        dir.push(format!("{}_{}", std::process::id(), tag));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("创建临时目录失败");
         dir
