@@ -15,3 +15,7 @@ src-tauri/target
 *.pfx
 任务包/
 
+
+# 图标源图（AI 生成的原始素材）
+scripts/icon-source.png
+
