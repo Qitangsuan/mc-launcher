@@ -489,6 +489,17 @@ pub async fn launch_game(app: AppHandle, version_id: String) -> Result<LaunchRep
         .unwrap_or_default();
     jvm_args.push("-Djava.library.path=${natives_directory}".into());
 
+    // 第三方验证（authlib-injector）：注入 javaagent，拦截认证请求转发到私服/皮肤站
+    if !config.authlib_server.trim().is_empty() {
+        let server = config.authlib_server.trim();
+        crate::core::authlib::validate_server(server)?;
+        emit_progress(&app, "准备 authlib-injector", 0, 1);
+        let jar = crate::core::authlib::ensure_jar(&app).await?;
+        jvm_args.push(format!("-javaagent:{}={}", jar.display(), server));
+        push_log(&app, &format!("已注入第三方验证：{server}"));
+        emit_progress(&app, "准备 authlib-injector", 1, 1);
+    }
+
     let mut final_jvm = {
         let vars = args::jvm_vars(&natives_dir, &libraries_dir, &cp);
         args::expand(&jvm_args, &vars)

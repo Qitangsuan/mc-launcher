@@ -1386,6 +1386,19 @@ onMounted(async () => {
         </div>
 
         <div class="sec">
+          <div class="sec-label">第三方验证</div>
+          <p class="about-sub" style="margin-bottom: 8px">
+            填服务器地址（如 <code>https://littleskin.cn/api/yggdrasil</code>），
+            启动时会自动下载 authlib-injector 并注入。留空 = 不启用。
+          </p>
+          <input
+            v-model="config.authlibServer"
+            class="textinput"
+            placeholder="https://.../api/yggdrasil"
+          />
+        </div>
+
+        <div class="sec">
           <div class="sec-label">日志</div>
           <div class="toggleRow">
             <span class="lbl">启动时自动展开日志</span>
