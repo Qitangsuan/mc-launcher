@@ -57,6 +57,21 @@ pub fn ensure_isolated_dirs(working_dir: &std::path::Path) -> std::io::Result<()
     Ok(())
 }
 
+/// 在资源管理器里打开一个目录。
+///
+/// 用 `explorer` 直接打开，不经 `cmd /C start`——那条路是 http 链接用的，
+/// 目录路径里如果有空格或 `&` 会被 cmd 解释。
+pub fn open_in_explorer(dir: &std::path::Path) -> Result<(), String> {
+    if !dir.exists() {
+        return Err(format!("目录不存在: {}", dir.display()));
+    }
+    std::process::Command::new("explorer")
+        .arg(dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("打开资源管理器失败: {e}"))
+}
+
 /// 会参与路径拼接的标识符（版本 id、loader 版本号）必须先过这关，
 /// 否则 `..\..\..\Users\Public\x` 这类值能让安装写到游戏目录之外。
 pub fn validate_id(id: &str) -> Result<(), String> {

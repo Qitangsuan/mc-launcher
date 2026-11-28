@@ -29,6 +29,14 @@ pub fn run() {
             commands::settings::get_config,
             commands::settings::set_config,
             commands::settings::version_working_dir,
+            commands::content::scan_resourcepacks,
+            commands::content::delete_resourcepack,
+            commands::content::import_resourcepack,
+            commands::content::open_resourcepacks_dir,
+            commands::content::scan_worlds,
+            commands::content::backup_world,
+            commands::content::delete_world,
+            commands::content::open_saves_dir,
         ])
         .build(tauri::generate_context!());
 
