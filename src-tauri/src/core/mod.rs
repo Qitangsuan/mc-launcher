@@ -11,4 +11,6 @@ pub mod microsoft;
 pub mod natives;
 pub mod paths;
 pub mod prepare;
+pub mod resourcepacks;
 pub mod version;
+pub mod worlds;

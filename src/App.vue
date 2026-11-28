@@ -39,7 +39,7 @@ interface LoaderVersions {
   all: string[];
 }
 
-type Sheet = "install" | "settings" | null;
+type Sheet = "install" | "settings" | "content" | null;
 
 const versions = ref<VersionInfo[]>([]);
 const selectedId = ref("");
@@ -93,6 +93,9 @@ const config = ref<LauncherConfig>({
 
 const configSaved = ref<LauncherConfig>({ ...config.value });
 
+/** 微软登录默认隐藏（缺 Azure client_id；后端 core/microsoft.rs 实现完整） */
+const MS_LOGIN_ENABLED = false;
+
 /** 设置是否改过（决定「保存」按钮的强调程度） */
 const configDirty = computed(() => {
   return (
@@ -105,8 +108,163 @@ const configDirty = computed(() => {
   );
 });
 
-/** 微软登录默认隐藏（缺 Azure client_id） */
-const MS_LOGIN_ENABLED = false;
+/** 当前内容抽屉的标签页 */
+type ContentTab = "mods" | "resourcepacks" | "worlds";
+const contentTab = ref<ContentTab>("resourcepacks");
+
+interface ResourcePackInfo {
+  fileName: string;
+  displayName: string;
+  sizeBytes: number;
+  path: string;
+}
+
+interface WorldInfo {
+  dirName: string;
+  displayName: string;
+  sizeBytes: number;
+  lastPlayed: number;
+  path: string;
+}
+
+const resourcePacks = ref<ResourcePackInfo[]>([]);
+const worlds = ref<WorldInfo[]>([]);
+const contentLoading = ref(false);
+
+async function loadResourcePacks() {
+  if (!isTauri || !selectedId.value) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    resourcePacks.value = await invoke<ResourcePackInfo[]>(
+      "scan_resourcepacks",
+      { versionId: selectedId.value }
+    );
+  } catch (e) {
+    pushLog("读取资源包失败: " + String(e));
+  }
+}
+
+async function loadWorlds() {
+  if (!isTauri || !selectedId.value) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    worlds.value = await invoke<WorldInfo[]>("scan_worlds", {
+      versionId: selectedId.value,
+    });
+  } catch (e) {
+    pushLog("读取存档失败: " + String(e));
+  }
+}
+
+async function openContent(tab: ContentTab) {
+  contentTab.value = tab;
+  openSheet("content");
+  contentLoading.value = true;
+  try {
+    if (tab === "resourcepacks") await loadResourcePacks();
+    else if (tab === "worlds") await loadWorlds();
+  } finally {
+    contentLoading.value = false;
+  }
+}
+
+async function deleteResourcePack(fileName: string) {
+  if (!isTauri) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("delete_resourcepack", {
+      versionId: selectedId.value,
+      fileName,
+    });
+    pushLog(`已删除资源包：${fileName}`);
+    await loadResourcePacks();
+    showToast("已删除");
+  } catch (e) {
+    pushLog("删除失败: " + String(e));
+    showToast("删除失败，看日志");
+  }
+}
+
+async function openResourcePacksDir() {
+  if (!isTauri) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const dir = await invoke<string>("open_resourcepacks_dir", {
+      versionId: selectedId.value,
+    });
+    pushLog("已打开资源包目录：" + dir);
+  } catch (e) {
+    pushLog("打开目录失败: " + String(e));
+  }
+}
+
+async function backupWorld(dirName: string) {
+  if (!isTauri) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const path = await invoke<string>("backup_world", {
+      versionId: selectedId.value,
+      dirName,
+    });
+    pushLog("已备份存档：" + path);
+    showToast("备份完成");
+  } catch (e) {
+    pushLog("备份失败: " + String(e));
+    showToast("备份失败，看日志");
+  }
+}
+
+async function deleteWorld(dirName: string) {
+  if (!isTauri) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("delete_world", {
+      versionId: selectedId.value,
+      dirName,
+    });
+    pushLog(`已删除存档：${dirName}`);
+    await loadWorlds();
+    showToast("已删除");
+  } catch (e) {
+    pushLog("删除存档失败: " + String(e));
+    showToast("删除失败，看日志");
+  }
+}
+
+async function openSavesDir() {
+  if (!isTauri) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const dir = await invoke<string>("open_saves_dir", {
+      versionId: selectedId.value,
+    });
+    pushLog("已打开存档目录：" + dir);
+  } catch (e) {
+    pushLog("打开目录失败: " + String(e));
+  }
+}
+
+/** 字节数转可读 */
+function humanSize(bytes: number): string {
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + " KB";
+  if (bytes < 1024 * 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + " MB";
+  return (bytes / 1024 / 1024 / 1024).toFixed(2) + " GB";
+}
+
+function humanTime(unix: number): string {
+  if (!unix) return "未知";
+  const d = new Date(unix * 1000);
+  const now = Date.now();
+  const diff = now - unix * 1000;
+  if (diff < 86400000) return "今天";
+  if (diff < 172800000) return "昨天";
+  if (diff < 604800000) return Math.floor(diff / 86400000) + " 天前";
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+    d.getDate()
+  ).padStart(2, "0")}`;
+}
+
 
 async function loadConfig() {
   if (!isTauri) return;
@@ -694,13 +852,11 @@ onMounted(async () => {
               <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
               装 NeoForge
             </button>
-            <button class="ghostbtn" @click="openMods">
+            <button class="ghostbtn" @click="openContent('mods')">
               <svg viewBox="0 0 24 24">
-                <path
-                  d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"
-                />
+                <path d="M4 7h16M4 12h16M4 17h10" />
               </svg>
-              mods 文件夹
+              内容管理
             </button>
           </div>
         </div>
@@ -1037,6 +1193,109 @@ onMounted(async () => {
           <div class="sec-label">关于</div>
           <p class="about-line">MC Launcher 0.1.0</p>
           <p class="about-sub">Rust + Tauri 2 + Vue 3 · 已安装 {{ versions.length }} 个版本</p>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 内容管理抽屉 -->
+    <aside class="sheet" :class="{ open: sheet === 'content' }">
+      <div class="sheet-head">
+        <span class="sheet-title">内容管理</span>
+        <span class="sheet-sub">{{ selected?.id ?? "未选择版本" }}</span>
+        <button class="iconbtn" title="关闭" @click="closeSheets">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
+      </div>
+      <div class="sheet-body">
+        <div class="segbar">
+          <button
+            class="seg"
+            :class="{ on: contentTab === 'mods' }"
+            @click="contentTab = 'mods'"
+          >
+            模组
+          </button>
+          <button
+            class="seg"
+            :class="{ on: contentTab === 'resourcepacks' }"
+            @click="
+              contentTab = 'resourcepacks';
+              loadResourcePacks();
+            "
+          >
+            资源包
+          </button>
+          <button
+            class="seg"
+            :class="{ on: contentTab === 'worlds' }"
+            @click="
+              contentTab = 'worlds';
+              loadWorlds();
+            "
+          >
+            存档
+          </button>
+        </div>
+
+        <!-- 模组（后端由 worker 实现中） -->
+        <div v-if="contentTab === 'mods'">
+          <div class="install-empty">
+            模组管理正在开发中<br />
+            <span style="font-size: 12px">先用「打开 mods 文件夹」手动放</span>
+          </div>
+          <div class="toolrow" style="justify-content: center">
+            <button class="ghostbtn" @click="openMods">打开 mods 文件夹</button>
+          </div>
+        </div>
+
+        <!-- 资源包 -->
+        <div v-else-if="contentTab === 'resourcepacks'">
+          <div v-if="!resourcePacks.length" class="install-empty">
+            还没有资源包<br />
+            <span style="font-size: 12px">把 .zip 直接放进 resourcepacks 目录</span>
+          </div>
+          <div v-for="p in resourcePacks" :key="p.fileName" class="irow">
+            <span class="iname">
+              {{ p.displayName }}
+              <span style="color: var(--text3); font-size: 12px">
+                · {{ humanSize(p.sizeBytes) }}
+              </span>
+            </span>
+            <button class="ibtn" @click="deleteResourcePack(p.fileName)">
+              删除
+            </button>
+          </div>
+          <div class="toolrow">
+            <button class="ghostbtn" @click="openResourcePacksDir">
+              打开资源包目录
+            </button>
+            <button class="ghostbtn" @click="loadResourcePacks">
+              刷新
+            </button>
+          </div>
+        </div>
+
+        <!-- 存档 -->
+        <div v-else>
+          <div v-if="!worlds.length" class="install-empty">
+            这个版本还没有存档
+          </div>
+          <div v-for="w in worlds" :key="w.dirName" class="irow">
+            <span class="iname">
+              {{ w.displayName }}
+              <span style="color: var(--text3); font-size: 12px">
+                · {{ humanSize(w.sizeBytes) }} · {{ humanTime(w.lastPlayed) }}
+              </span>
+            </span>
+            <button class="ibtn" @click="backupWorld(w.dirName)">
+              备份
+            </button>
+            <button class="ibtn" @click="deleteWorld(w.dirName)">删除</button>
+          </div>
+          <div class="toolrow">
+            <button class="ghostbtn" @click="openSavesDir">打开存档目录</button>
+            <button class="ghostbtn" @click="loadWorlds">刷新</button>
+          </div>
         </div>
       </div>
     </aside>
