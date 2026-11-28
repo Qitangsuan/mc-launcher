@@ -873,9 +873,38 @@ async function installLoader(kind: "forge" | "neoforge") {
   }
 }
 
-/** 从后端问一次当前有没有游戏在跑 */
-async function refreshRunning() {
+/** 删除版本：先弹系统确认框说清楚会连带删什么 */
+async function confirmDeleteVersion(id: string) {
   if (!isTauri) return;
+  try {
+    const { ask } = await import("@tauri-apps/plugin-dialog");
+    const ok = await ask(
+      `删除版本「${id}」？\n\n` +
+        `隔离模式下这个版本目录里的 mods、存档、配置会一起删掉，\n` +
+        `删完不能恢复。`,
+      {
+        title: "删除版本",
+        kind: "warning",
+        okLabel: "删除",
+        cancelLabel: "取消",
+      }
+    );
+    if (!ok) return;
+
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("delete_version", { versionId: id });
+    pushLog(`已删除版本 ${id}`);
+    if (selectedId.value === id) selectedId.value = "";
+    await loadVersions();
+    showToast("已删除");
+  } catch (e) {
+    pushLog("删除版本失败: " + String(e));
+    showToast("删除失败，看日志");
+  }
+}
+
+/** 从后端问一次当前有没有游戏在跑 */
+async function refreshRunning() {  if (!isTauri) return;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
     const pid = await invoke<number | null>("running_game_pid");
@@ -1025,30 +1054,45 @@ onMounted(async () => {
           <div v-else-if="!versions.length" class="install-empty">
             还没有版本<br />点右上角下载
           </div>
-          <button
+          <div
             v-for="v in versions"
             :key="v.id"
-            class="vitem"
+            class="vitem-wrap"
             :class="{ sel: v.id === selectedId }"
-            @click="selectedId = v.id"
           >
-            <span class="cube">
-              <svg viewBox="0 0 32 34" width="24" height="26">
-                <polygon points="16,2 30,10 16,18 2,10" :fill="cubeColors(v.loader).top" />
-                <polygon points="2,10 16,18 16,32 2,24" :fill="cubeColors(v.loader).left" />
-                <polygon points="30,10 16,18 16,32 30,24" :fill="cubeColors(v.loader).right" />
-              </svg>
-            </span>
-            <span class="vinfo">
-              <span class="vname">{{ v.id }}</span>
-              <span class="vsub">
-                <span class="ldot" :style="{ background: loaderColor(v.loader) }"></span>
-                <span>{{ loaderLabel(v.loader) }}</span>
-                <span>·</span>
-                <span>Java {{ v.javaMajor ?? "?" }}</span>
+            <button
+              class="vitem"
+              :class="{ sel: v.id === selectedId }"
+              @click="selectedId = v.id"
+            >
+              <span class="cube">
+                <svg viewBox="0 0 32 34" width="24" height="26">
+                  <polygon points="16,2 30,10 16,18 2,10" :fill="cubeColors(v.loader).top" />
+                  <polygon points="2,10 16,18 16,32 2,24" :fill="cubeColors(v.loader).left" />
+                  <polygon points="30,10 16,18 16,32 30,24" :fill="cubeColors(v.loader).right" />
+                </svg>
               </span>
-            </span>
-          </button>
+              <span class="vinfo">
+                <span class="vname">{{ v.id }}</span>
+                <span class="vsub">
+                  <span class="ldot" :style="{ background: loaderColor(v.loader) }"></span>
+                  <span>{{ loaderLabel(v.loader) }}</span>
+                  <span>·</span>
+                  <span>Java {{ v.javaMajor ?? "?" }}</span>
+                </span>
+              </span>
+            </button>
+            <button
+              class="vdel"
+              title="删除这个版本"
+              :disabled="!!installingId"
+              @click.stop="confirmDeleteVersion(v.id)"
+            >
+              <svg viewBox="0 0 24 24">
+                <path d="M4 7h16M9 7V5h6v2M10 11v6M14 11v6M6 7l1 13h10l1-13" />
+              </svg>
+            </button>
+          </div>
         </div>
 
         <div class="rail-foot">
