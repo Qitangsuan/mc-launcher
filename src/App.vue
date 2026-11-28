@@ -79,6 +79,7 @@ interface LauncherConfig {
   jvmArgs: string;
   gameArgs: string;
   downloadSource: string;
+  authlibServer: string;
 }
 
 const config = ref<LauncherConfig>({
@@ -89,6 +90,7 @@ const config = ref<LauncherConfig>({
   jvmArgs: "",
   gameArgs: "",
   downloadSource: "mirror",
+  authlibServer: "",
 });
 
 const configSaved = ref<LauncherConfig>({ ...config.value });
