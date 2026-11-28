@@ -1,7 +1,7 @@
 //! 生成下载任务列表。
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::core::download::DownloadTask;
 use crate::core::natives::native_jar_relative;
@@ -204,4 +204,87 @@ mod tests {
         });
         assert!(asset_tasks(&broken, Path::new("assets")).is_empty());
     }
+}
+
+// ── legacy 资源映射 ──
+
+/// 资源布局：决定 `--assetsDir` 该指向哪里。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetLayout {
+    /// 现代版本：`--assetsDir` 指 assets 根，游戏自己按 index 找 objects
+    Direct,
+    /// 1.7 ~ 1.12：文件要按 index 里的路径名复制到 `assets/virtual/<id>/`
+    Virtual,
+    /// 1.6 之前：复制到 `<gameDir>/resources/`
+    MapToResources,
+}
+
+/// 从 asset index JSON 判断布局。
+///
+/// 两个标记互斥：`map_to_resources` 是 1.6 之前的，
+/// `virtual` 是 1.7 之后为了兼容旧结构引入的。
+pub fn detect_layout(index_json: &serde_json::Value) -> AssetLayout {
+    let flag = |key: &str| {
+        index_json
+            .get(key)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    };
+    if flag("map_to_resources") {
+        AssetLayout::MapToResources
+    } else if flag("virtual") {
+        AssetLayout::Virtual
+    } else {
+        AssetLayout::Direct
+    }
+}
+
+/// 建立 legacy 资源映射，返回 `--assetsDir` 应该指向的路径。
+///
+/// - `Direct` 返回 `None`（调用方继续用 assets 根）
+/// - 其余布局返回目标目录，并把 objects 按 index 里的**原始路径名**复制过去
+///
+/// 增量执行：目标文件已存在就跳过，重复启动不会反复复制。
+pub fn build_legacy_assets(
+    index_json: &serde_json::Value,
+    assets_dir: &Path,
+    working_dir: &Path,
+    asset_id: &str,
+) -> Result<Option<PathBuf>, String> {
+    let layout = detect_layout(index_json);
+    let target = match layout {
+        AssetLayout::Direct => return Ok(None),
+        AssetLayout::Virtual => assets_dir.join("virtual").join(asset_id),
+        AssetLayout::MapToResources => working_dir.join("resources"),
+    };
+
+    let Some(objects) = index_json.get("objects").and_then(|o| o.as_object()) else {
+        return Ok(Some(target));
+    };
+
+    for (name, obj) in objects {
+        let Some(hash) = obj.get("hash").and_then(|h| h.as_str()) else {
+            continue;
+        };
+        let Some(sub) = hash.get(0..2) else {
+            continue;
+        };
+        let src = assets_dir.join("objects").join(sub).join(hash);
+        if !src.exists() {
+            // 资源还没下到，跳过——assets 下载阶段已经报过失败
+            continue;
+        }
+        let dest = target.join(name);
+        if dest.exists() {
+            continue;
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("创建资源目录失败: {e}"))?;
+        }
+        std::fs::copy(&src, &dest)
+            .map_err(|e| format!("复制资源 {name} 失败: {e}"))?;
+    }
+
+    Ok(Some(target))
 }
