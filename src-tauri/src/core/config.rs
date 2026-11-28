@@ -40,6 +40,11 @@ pub struct LauncherConfig {
     /// 下载源："mirror"（BMCLAPI，默认）或 "official"
     #[serde(default = "default_source")]
     pub download_source: String,
+
+    /// 第三方验证服务器（authlib-injector），空 = 不启用。
+    /// 填了之后启动会注入 `-javaagent:authlib-injector.jar=<地址>`。
+    #[serde(default)]
+    pub authlib_server: String,
 }
 
 impl Default for LauncherConfig {
@@ -52,6 +57,7 @@ impl Default for LauncherConfig {
             jvm_args: String::new(),
             game_args: String::new(),
             download_source: default_source(),
+            authlib_server: String::new(),
         }
     }
 }
