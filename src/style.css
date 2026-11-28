@@ -62,7 +62,9 @@ input { font-family: inherit; }
   flex: none;
   display: flex;
   align-items: center;
-  padding: 0 14px;
+  /* 左侧留 88px：macOS 红绿灯占左上 80×40，标题必须从它右边开始。
+     Windows 不会有这块按钮，这段就是纯留白（相当于更宽的左内边距）。 */
+  padding: 0 14px 0 88px;
   background: #101114;
   border-bottom: 1px solid var(--line);
 }
