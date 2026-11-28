@@ -140,6 +140,60 @@ interface ModInfo {
   loader: string;
 }
 
+interface ModUpdate {
+  fileName: string;
+  name: string;
+  currentVersion: string;
+  latestVersion: string;
+  downloadUrl: string;
+  newFileName: string;
+}
+
+const modUpdates = ref<ModUpdate[]>([]);
+const updateChecking = ref(false);
+
+/** 检查所有本地模组的更新 */
+async function checkModUpdates() {
+  if (!isTauri || updateChecking.value) return;
+  updateChecking.value = true;
+  status.value = "正在检查模组更新…";
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const updates = await invoke<ModUpdate[]>("check_mod_updates", {
+      versionId: selectedId.value,
+    });
+    modUpdates.value = updates;
+    pushLog(
+      updates.length
+        ? `发现 ${updates.length} 个可更新模组`
+        : "所有模组都是最新版"
+    );
+    showToast(updates.length ? `${updates.length} 个可更新` : "已是最新");
+  } catch (e) {
+    pushLog("检查更新失败: " + String(e));
+    showToast("检查失败，看日志");
+  } finally {
+    updateChecking.value = false;
+    status.value = "就绪";
+  }
+}
+
+/** 应用一条更新 */
+async function applyUpdate(u: ModUpdate) {
+  if (!isTauri) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("apply_mod_update", { versionId: selectedId.value, update: u });
+    pushLog(`${u.name} 已更新到 ${u.latestVersion}`);
+    modUpdates.value = modUpdates.value.filter((x) => x.fileName !== u.fileName);
+    await loadMods();
+    showToast("更新完成");
+  } catch (e) {
+    pushLog("应用更新失败: " + String(e));
+    showToast("更新失败，看日志");
+  }
+}
+
 interface ModrinthHit {
   projectId: string;
   title: string;
@@ -369,6 +423,30 @@ async function openSavesDir() {
     pushLog("已打开存档目录：" + dir);
   } catch (e) {
     pushLog("打开目录失败: " + String(e));
+  }
+}
+
+/** 从 zip 导入世界（弹系统文件选择框） */
+async function importWorld() {
+  if (!isTauri) return;
+  try {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const picked = await open({
+      multiple: false,
+      filters: [{ name: "世界存档", extensions: ["zip"] }],
+    });
+    if (!picked || typeof picked !== "string") return;
+    const { invoke } = await import("@tauri-apps/api/core");
+    const dest = await invoke<string>("import_world", {
+      versionId: selectedId.value,
+      sourcePath: picked,
+    });
+    pushLog("已导入世界：" + dest);
+    await loadWorlds();
+    showToast("导入完成");
+  } catch (e) {
+    pushLog("导入世界失败: " + String(e));
+    showToast("导入失败，看日志");
   }
 }
 
@@ -1371,6 +1449,29 @@ onMounted(async () => {
             />
           </div>
 
+          <div style="margin-top: 12px">
+            <label class="memlabel">下载源</label>
+            <div style="display: flex; gap: 6px; margin-top: 6px">
+              <button
+                class="ghostbtn"
+                :style="config.downloadSource === 'mirror' ? 'border-color: var(--green); color: var(--green)' : ''"
+                @click="config.downloadSource = 'mirror'"
+              >
+                镜像（快）
+              </button>
+              <button
+                class="ghostbtn"
+                :style="config.downloadSource === 'official' ? 'border-color: var(--green); color: var(--green)' : ''"
+                @click="config.downloadSource = 'official'"
+              >
+                官方
+              </button>
+            </div>
+            <p class="about-sub" style="margin: 6px 0 0">
+              影响 Forge / NeoForge 的版本清单和安装包下载。镜像走 BMCLAPI。
+            </p>
+          </div>
+
           <div class="toolrow" style="margin-top: 12px; align-items: center">
             <button
               class="solidbtn"
@@ -1515,8 +1616,25 @@ onMounted(async () => {
           </div>
 
           <div class="toolrow">
+            <button class="ghostbtn" :disabled="updateChecking" @click="checkModUpdates">
+              {{ updateChecking ? "检查中…" : "检查更新" }}
+            </button>
             <button class="ghostbtn" @click="openMods">打开 mods 文件夹</button>
             <button class="ghostbtn" @click="loadMods">刷新</button>
+          </div>
+
+          <!-- 可更新列表 -->
+          <div v-if="modUpdates.length" style="margin-top: 10px">
+            <div class="grouphead">可更新 · {{ modUpdates.length }}</div>
+            <div v-for="u in modUpdates" :key="u.fileName" class="irow">
+              <span class="iname">
+                {{ u.name }}
+                <span style="color: var(--amber); font-size: 12px">
+                  {{ u.currentVersion }} → {{ u.latestVersion }}
+                </span>
+              </span>
+              <button class="ibtn" @click="applyUpdate(u)">更新</button>
+            </div>
           </div>
         </div>
 
@@ -1565,6 +1683,7 @@ onMounted(async () => {
             <button class="ibtn" @click="deleteWorld(w.dirName)">删除</button>
           </div>
           <div class="toolrow">
+            <button class="ghostbtn" @click="importWorld">导入世界</button>
             <button class="ghostbtn" @click="openSavesDir">打开存档目录</button>
             <button class="ghostbtn" @click="loadWorlds">刷新</button>
           </div>
