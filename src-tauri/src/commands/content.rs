@@ -50,3 +50,8 @@ pub fn open_saves_dir(version_id: String) -> Result<String, String> {
     crate::core::paths::open_in_explorer(std::path::Path::new(&dir))?;
     Ok(dir)
 }
+
+#[tauri::command]
+pub fn import_world(version_id: String, source_path: String) -> Result<String, String> {
+    worlds::import(&version_id, std::path::Path::new(&source_path))
+}

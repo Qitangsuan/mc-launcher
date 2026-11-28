@@ -4,6 +4,7 @@ pub mod core;
 pub fn run() {
     crate::boot_log("lib::run: building tauri app");
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             commands::version::scan_versions,
             commands::version::list_remote_versions,
@@ -40,11 +41,14 @@ pub fn run() {
             commands::content::backup_world,
             commands::content::delete_world,
             commands::content::open_saves_dir,
+            commands::content::import_world,
             commands::mods::scan_mods,
             commands::mods::set_mod_enabled,
             commands::mods::delete_mod,
             commands::mods::search_modrinth,
             commands::mods::install_modrinth_mod,
+            commands::mods::check_mod_updates,
+            commands::mods::apply_mod_update,
         ])
         .build(tauri::generate_context!());
 

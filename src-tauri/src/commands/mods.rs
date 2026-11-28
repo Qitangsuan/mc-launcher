@@ -48,3 +48,12 @@ pub async fn install_modrinth_mod(
 ) -> Result<mods::ModInfo, String> {
     mods::install_modrinth_mod(&version_id, &project_id).await
 }
+#[tauri::command]
+pub async fn check_mod_updates(version_id: String) -> Result<Vec<mods::ModUpdate>, String> {
+    mods::check_all_updates(&version_id).await
+}
+
+#[tauri::command]
+pub async fn apply_mod_update(version_id: String, update: mods::ModUpdate) -> Result<(), String> {
+    mods::apply_mod_update(&version_id, update).await
+}

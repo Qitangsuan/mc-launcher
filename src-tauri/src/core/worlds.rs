@@ -193,3 +193,99 @@ mod tests {
         assert!(check_dir_name("World 1").is_ok());
     }
 }
+
+/// 从 zip 导入一个世界到 `saves/`。
+///
+/// zip 里可能有两种结构：直接是 level.dat（根目录）、或者包了一层世界名目录。
+/// 两种都认：找 level.dat 所在的层级，把它作为世界根。
+pub fn import(version_id: &str, source: &std::path::Path) -> Result<String, String> {
+    if !source.is_file() {
+        return Err(format!("源文件不存在: {}", source.display()));
+    }
+    let stem = source
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .ok_or_else(|| "取不到文件名".to_string())?;
+    check_dir_name(&stem)?;
+
+    let saves = saves_dir(version_id)?;
+    std::fs::create_dir_all(&saves).map_err(|e| format!("创建存档目录失败: {e}"))?;
+
+    // 同名世界已存在就加后缀，不覆盖用户现有存档
+    let mut target = saves.join(&stem);
+    let mut n = 1;
+    while target.exists() {
+        target = saves.join(format!("{stem}-{n}"));
+        n += 1;
+    }
+    std::fs::create_dir_all(&target).map_err(|e| format!("创建目标目录失败: {e}"))?;
+
+    let file = std::fs::File::open(source).map_err(|e| format!("打开 zip 失败: {e}"))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("解析 zip 失败: {e}"))?;
+
+    // 先扫一遍：level.dat 在哪一层？决定要不要剥掉一层目录
+    let mut level_at_root = false;
+    let mut level_prefix: Option<String> = None;
+    for i in 0..zip.len() {
+        let Ok(entry) = zip.by_index(i) else {
+            continue;
+        };
+        let name = entry.name().to_string();
+        let normalized = name.replace('\\', "/");
+        if normalized == "level.dat" {
+            level_at_root = true;
+        } else if normalized.ends_with("/level.dat") && !normalized.starts_with("__MACOSX") {
+            let prefix = normalized.trim_end_matches("level.dat").to_string();
+            if level_prefix.is_none() {
+                level_prefix = Some(prefix);
+            }
+        }
+    }
+
+    if !level_at_root && level_prefix.is_none() {
+        let _ = std::fs::remove_dir_all(&target);
+        return Err("这个 zip 里没有 level.dat，不是 MC 存档".into());
+    }
+
+    let strip = if level_at_root {
+        String::new()
+    } else {
+        level_prefix.unwrap()
+    };
+
+    let mut written = 0;
+    for i in 0..zip.len() {
+        let mut entry = match zip.by_index(i) {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        let raw = entry.name().to_string().replace('\\', "/");
+        // 跳过 macOS 压缩附带的垃圾目录
+        if raw.starts_with("__MACOSX") || raw.ends_with('/') {
+            continue;
+        }
+        let rel = match raw.strip_prefix(strip.as_str()) {
+            Some(r) => r.to_string(),
+            None => continue,
+        };
+        if rel.is_empty() || rel.contains("..") {
+            continue;
+        }
+        let dest = target.join(&rel);
+        if let Some(parent) = dest.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let Ok(mut out) = std::fs::File::create(&dest) else {
+            continue;
+        };
+        let _ = std::io::copy(&mut entry, &mut out);
+        written += 1;
+    }
+
+    if written == 0 {
+        let _ = std::fs::remove_dir_all(&target);
+        return Err("解压后没有写出任何文件".into());
+    }
+
+    Ok(target.display().to_string())
+}

@@ -804,3 +804,198 @@ mandatory=true
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+// ── 更新检查 ──
+
+/// 一条可用的更新
+///
+/// 既要 Serialize（返回给前端），也要 Deserialize（前端把整条传回来应用更新）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModUpdate {
+    /// 本地文件名（用来定位是哪一条）
+    pub file_name: String,
+    pub name: String,
+    /// 本地版本（从 jar 元数据读到的）
+    pub current_version: String,
+    pub latest_version: String,
+    pub download_url: String,
+    pub new_file_name: String,
+}
+
+/// 检查单个本地 mod 有没有新版本。
+///
+/// Modrinth 的接口按**文件哈希**查：`POST /version_file/{sha1}/update`，
+/// body 里带 loaders / game_versions 过滤，返回可用的更新版本数组（空 = 已最新）。
+pub async fn check_mod_update(
+    version_id: &str,
+    file_name: &str,
+) -> Result<Option<ModUpdate>, String> {
+    validate_mod_file_name(file_name)?;
+    let mods_dir = mods_dir_for(version_id)?;
+    let path = mods_dir.join(file_name);
+    if !path.exists() {
+        return Err(format!("文件不存在: {file_name}"));
+    }
+
+    let sha1 = crate::core::download::sha1_file(&path)
+        .ok_or_else(|| format!("计算 {file_name} 的 SHA1 失败"))?;
+
+    let game_dir = crate::core::paths::default_game_dir();
+    let (loader, game_version) = detect_instance(&game_dir, version_id)?;
+
+    let client = reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))?;
+
+    let mut body = serde_json::Map::new();
+    if let Some(l) = &loader {
+        body.insert("loaders".into(), serde_json::json!([l]));
+    }
+    if !game_version.is_empty() {
+        body.insert("game_versions".into(), serde_json::json!([game_version]));
+    }
+
+    let resp = client
+        .post(format!("{MODRINTH_API}/version_file/{sha1}/update"))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("查询更新失败: {e}"))?;
+
+    if !resp.status().is_success() {
+        // 404 = 这个文件不在 Modrinth 上（自己改过、或者不是从它下的），不当成错误
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        return Err(format!("查询更新失败：HTTP {}", resp.status()));
+    }
+
+    let list: Vec<serde_json::Value> = resp
+        .json()
+        .await
+        .map_err(|e| format!("解析更新结果失败: {e}"))?;
+
+    let Some(latest) = list.first() else {
+        return Ok(None); // 空数组 = 已是最新
+    };
+
+    let latest_version = latest
+        .get("version_number")
+        .and_then(|v| v.as_str())
+        .unwrap_or("?")
+        .to_string();
+
+    let (download_url, new_file_name) = latest
+        .get("files")
+        .and_then(|f| f.as_array())
+        .and_then(|files| {
+            files
+                .iter()
+                .find(|f| f.get("primary").and_then(|p| p.as_bool()).unwrap_or(false))
+                .or_else(|| files.first())
+        })
+        .map(|f| {
+            (
+                f.get("url")
+                    .and_then(|u| u.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                f.get("filename")
+                    .and_then(|n| n.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        })
+        .unwrap_or_default();
+
+    if download_url.is_empty() || new_file_name.is_empty() {
+        return Err("Modrinth 返回的更新里没有下载地址".into());
+    }
+
+    // 本地版本号：翻一次 jar 元数据
+    let current_version = scan_dir(&mods_dir)
+        .ok()
+        .and_then(|list| {
+            list.into_iter()
+                .find(|m| m.file_name == file_name)
+                .map(|m| m.version)
+        })
+        .unwrap_or_else(|| "?".into());
+
+    let name = scan_dir(&mods_dir)
+        .ok()
+        .and_then(|list| list.into_iter().find(|m| m.file_name == file_name).map(|m| m.name))
+        .unwrap_or_else(|| file_name.to_string());
+
+    Ok(Some(ModUpdate {
+        file_name: file_name.to_string(),
+        name,
+        current_version,
+        latest_version,
+        download_url,
+        new_file_name,
+    }))
+}
+
+/// 批量检查所有本地 mod，只返回有更新的
+pub async fn check_all_updates(version_id: &str) -> Result<Vec<ModUpdate>, String> {
+    let mods_dir = mods_dir_for(version_id)?;
+    if !mods_dir.exists() {
+        return Ok(Vec::new());
+    }
+    let list = scan_dir(&mods_dir)?;
+
+    let mut updates = Vec::new();
+    for m in list {
+        // 单个查询失败不影响其他，记日志由上层决定
+        match check_mod_update(version_id, &m.file_name).await {
+            Ok(Some(u)) => updates.push(u),
+            Ok(None) => {}
+            Err(_) => {}
+        }
+    }
+    Ok(updates)
+}
+
+/// 下载一个更新替换掉旧文件。
+///
+/// 旧文件先删再写新的（文件名可能变化），失败时尽量不留下半截文件。
+pub async fn apply_mod_update(version_id: &str, update: ModUpdate) -> Result<(), String> {
+    validate_mod_file_name(&update.file_name)?;
+    validate_mod_file_name(&update.new_file_name)?;
+
+    let mods_dir = mods_dir_for(version_id)?;
+    std::fs::create_dir_all(&mods_dir).map_err(|e| format!("创建 mods 目录失败: {e}"))?;
+
+    let client = reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(std::time::Duration::from_secs(300))
+        .build()
+        .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))?;
+
+    let resp = client
+        .get(&update.download_url)
+        .send()
+        .await
+        .map_err(|e| format!("下载更新失败: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("下载更新失败：HTTP {}", resp.status()));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("读取更新内容失败: {e}"))?;
+
+    let target = mods_dir.join(&update.new_file_name);
+    std::fs::write(&target, &bytes).map_err(|e| format!("写入新版本失败: {e}"))?;
+
+    // 新文件写好了再删旧的，避免下载失败把 mod 弄丢
+    if update.new_file_name != update.file_name {
+        let old = mods_dir.join(&update.file_name);
+        let _ = std::fs::remove_file(old);
+    }
+
+    Ok(())
+}

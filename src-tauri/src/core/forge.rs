@@ -36,14 +36,15 @@ const FORGE_METADATA_MIRROR: &str =
 const NEOFORGE_METADATA_MIRROR: &str =
     "https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/maven-metadata.xml";
 
-/// 依次尝试镜像和官方源，返回第一个能拿到的文本。
+/// 按给定顺序依次尝试，返回第一个能拿到的文本。
+///
+/// 顺序由配置里的 `download_source` 决定：mirror 优先或 official 优先。
 async fn fetch_text(
     client: &reqwest::Client,
-    mirror: &str,
-    official: &str,
+    sources: &[&str],
 ) -> Result<String, String> {
     let mut last_err = String::from("未知错误");
-    for url in [mirror, official] {
+    for &url in sources {
         match client.get(url).send().await {
             Ok(resp) if resp.status().is_success() => match resp.text().await {
                 Ok(text) => return Ok(text),
@@ -83,7 +84,13 @@ fn push_log(app: &AppHandle, message: &str) {
 pub async fn list_forge_versions(game_version: &str) -> Result<LoaderVersions, String> {
     let client = reqwest::Client::new();
 
-    let text = fetch_text(&client, FORGE_METADATA_MIRROR, FORGE_METADATA)
+    let cfg = crate::core::config::load();
+    let sources: Vec<&str> = if cfg.download_source == "official" {
+        vec![FORGE_METADATA, FORGE_METADATA_MIRROR]
+    } else {
+        vec![FORGE_METADATA_MIRROR, FORGE_METADATA]
+    };
+    let text = fetch_text(&client, &sources)
         .await
         .map_err(|e| format!("获取 Forge 版本清单失败: {e}"))?;
 
@@ -171,13 +178,15 @@ const NEOFORGE_LEGACY_METADATA_MIRROR: &str =
 #[allow(dead_code)]
 async fn list_neoforge_legacy() -> Result<LoaderVersions, String> {
     let client = reqwest::Client::new();
-    let text = fetch_text(
-        &client,
-        NEOFORGE_LEGACY_METADATA_MIRROR,
-        NEOFORGE_LEGACY_METADATA,
-    )
-    .await
-    .map_err(|e| format!("获取 NeoForge(1.20.1) 版本列表失败: {e}"))?;
+    let cfg = crate::core::config::load();
+    let sources: Vec<&str> = if cfg.download_source == "official" {
+        vec![NEOFORGE_LEGACY_METADATA, NEOFORGE_LEGACY_METADATA_MIRROR]
+    } else {
+        vec![NEOFORGE_LEGACY_METADATA_MIRROR, NEOFORGE_LEGACY_METADATA]
+    };
+    let text = fetch_text(&client, &sources)
+        .await
+        .map_err(|e| format!("获取 NeoForge(1.20.1) 版本列表失败: {e}"))?;
 
     let mut all = Vec::new();
     for segment in text.split("<version>").skip(1) {
@@ -230,7 +239,13 @@ pub async fn list_neoforge_versions(game_version: &str) -> Result<LoaderVersions
     };
 
     let client = reqwest::Client::new();
-    let text = fetch_text(&client, NEOFORGE_METADATA_MIRROR, NEOFORGE_METADATA)
+    let cfg = crate::core::config::load();
+    let sources: Vec<&str> = if cfg.download_source == "official" {
+        vec![NEOFORGE_METADATA, NEOFORGE_METADATA_MIRROR]
+    } else {
+        vec![NEOFORGE_METADATA_MIRROR, NEOFORGE_METADATA]
+    };
+    let text = fetch_text(&client, &sources)
         .await
         .map_err(|e| format!("获取 NeoForge 版本列表失败: {e}"))?;
 
