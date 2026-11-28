@@ -88,11 +88,14 @@ pub fn expand(args: &[String], vars: &HashMap<String, String>) -> Vec<String> {
 /// 生成游戏参数里的标准占位符表
 ///
 /// `working_dir` 是 `--gameDir` 指向的位置——版本隔离时等于 `versions/<id>/`。
+/// `game_assets` 是 legacy 版本 `--assetsDir` 该指向的位置：
+/// 现代版本等于 `assets_dir`，1.6 之前要指向游戏目录下的 `resources/`。
 #[allow(clippy::too_many_arguments)]
 pub fn game_vars(
     version_id: &str,
     working_dir: &Path,
     assets_dir: &Path,
+    game_assets: &Path,
     asset_index: &str,
     username: &str,
     uuid: &str,
@@ -108,7 +111,7 @@ pub fn game_vars(
         working_dir.display().to_string(),
     );
     m.insert("assets_root".into(), assets_dir.display().to_string());
-    m.insert("game_assets".into(), assets_dir.display().to_string());
+    m.insert("game_assets".into(), game_assets.display().to_string());
     m.insert("assets_index_name".into(), asset_index.into());
     m.insert("auth_uuid".into(), uuid.into());
     m.insert("auth_access_token".into(), access_token.into());

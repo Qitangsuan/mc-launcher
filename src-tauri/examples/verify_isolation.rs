@@ -18,6 +18,7 @@ fn main() {
             version,
             &work,
             &game_dir.join("assets"),
+            &game_dir.join("assets"), // legacy 版本才需要换成 resources/，这里演示现代版本
             "5",
             "Player",
             "00000000000000000000000000000000",

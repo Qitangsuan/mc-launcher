@@ -147,6 +147,10 @@ async fn ensure_files(
     let version = version::load_resolved(game_dir, version_id)?;
     let features: HashMap<String, bool> = HashMap::new();
 
+    // 隔离开时 legacy 资源要落到版本目录下（resources/ 在 gameDir 里）
+    let cfg = crate::core::config::load();
+    let working_dir = paths::working_dir(game_dir, version_id, cfg.isolate_versions);
+
     let libraries_dir = game_dir.join("libraries");
     let assets_dir = game_dir.join("assets");
     let version_dir = game_dir.join("versions").join(version_id);
@@ -229,6 +233,22 @@ async fn ensure_files(
             serde_json::from_str(&text).map_err(|e| format!("解析资源索引失败: {e}"))?;
         let asset_tasks = prepare::asset_tasks(&json, &assets_dir);
         asset_summary = download_with_progress(app, &downloader, asset_tasks, "下载资源文件").await;
+
+        // 1.6 之前（map_to_resources）和 1.7~1.12 的 virtual，
+        // 光下 objects 是不够的——游戏按 index 里的原始路径名找文件，
+        // 必须把它们复制成 resources/xxx 或 assets/virtual/<id>/xxx。
+        match prepare::build_legacy_assets(&json, &assets_dir, &working_dir, &index.id) {
+            Ok(Some(target)) => {
+                push_log(
+                    app,
+                    &format!("已建立 legacy 资源映射：{}", target.display()),
+                );
+            }
+            Ok(None) => {}
+            Err(e) => {
+                push_log(app, &format!("建立 legacy 资源映射失败: {e}"));
+            }
+        }
 
         // 库下载失败会直接报错，资源下载失败以前是静默跳过的，
         // 结果就是「安装完成」但进游戏没声音没材质
@@ -514,10 +534,26 @@ pub async fn launch_game(app: AppHandle, version_id: String) -> Result<LaunchRep
         version.version_type.clone()
     };
 
+    // legacy 版本（1.6 之前）的 --assetsDir 要指向游戏目录下的 resources/，
+    // 1.7~1.12 的 virtual 指向 assets/virtual/<id>/，现代版本才是 assets 根。
+    let game_assets_dir = {
+        let index_path = assets_dir.join("indexes").join(format!("{index_id}.json"));
+        let legacy = std::fs::read_to_string(&index_path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|j| {
+                prepare::build_legacy_assets(&j, &assets_dir, &working_dir, &index_id)
+                    .ok()
+                    .flatten()
+            });
+        legacy.unwrap_or_else(|| assets_dir.clone())
+    };
+
     let game_vars = args::game_vars(
         &version_id,
         &working_dir,
         &assets_dir,
+        &game_assets_dir,
         &index_id,
         &username,
         &uuid,
