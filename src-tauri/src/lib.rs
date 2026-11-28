@@ -37,6 +37,11 @@ pub fn run() {
             commands::content::backup_world,
             commands::content::delete_world,
             commands::content::open_saves_dir,
+            commands::mods::scan_mods,
+            commands::mods::set_mod_enabled,
+            commands::mods::delete_mod,
+            commands::mods::search_modrinth,
+            commands::mods::install_modrinth_mod,
         ])
         .build(tauri::generate_context!());
 

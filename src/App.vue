@@ -127,6 +127,130 @@ interface WorldInfo {
   path: string;
 }
 
+interface ModInfo {
+  fileName: string;
+  name: string;
+  modId: string;
+  version: string;
+  enabled: boolean;
+  sizeBytes: number;
+  loader: string;
+}
+
+interface ModrinthHit {
+  projectId: string;
+  title: string;
+  description: string;
+  downloads: number;
+  iconUrl: string | null;
+}
+
+const mods = ref<ModInfo[]>([]);
+const modrinthHits = ref<ModrinthHit[]>([]);
+const modrinthQuery = ref("");
+const modrinthBusy = ref(false);
+const installingModId = ref("");
+
+async function loadMods() {
+  if (!isTauri || !selectedId.value) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    mods.value = await invoke<ModInfo[]>("scan_mods", {
+      versionId: selectedId.value,
+    });
+  } catch (e) {
+    pushLog("读取模组失败: " + String(e));
+  }
+}
+
+async function toggleMod(m: ModInfo) {
+  if (!isTauri) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const newName = await invoke<string>("set_mod_enabled", {
+      versionId: selectedId.value,
+      fileName: m.fileName,
+      enabled: !m.enabled,
+    });
+    pushLog(`${m.enabled ? "禁用" : "启用"}模组：${newName}`);
+    await loadMods();
+  } catch (e) {
+    pushLog("切换模组状态失败: " + String(e));
+  }
+}
+
+async function deleteMod(m: ModInfo) {
+  if (!isTauri) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("delete_mod", {
+      versionId: selectedId.value,
+      fileName: m.fileName,
+    });
+    pushLog(`已删除模组：${m.name}`);
+    await loadMods();
+    showToast("已删除");
+  } catch (e) {
+    pushLog("删除模组失败: " + String(e));
+  }
+}
+
+async function searchModrinth() {
+  const q = modrinthQuery.value.trim();
+  if (!q || !isTauri) return;
+  modrinthBusy.value = true;
+  try {
+    // 用当前实例的 loader / 游戏版本过滤；拿不到就不传，让后端不过滤
+    const inst = selected.value;
+    const loader = inst
+      ? inst.loader === "vanilla"
+        ? ""
+        : inst.loader
+      : "";
+    const gameVersion = inst?.gameVersion ?? "";
+    const { invoke } = await import("@tauri-apps/api/core");
+    const res = await invoke<{ hits: ModrinthHit[]; totalHits: number }>(
+      "search_modrinth",
+      {
+        query: q,
+        gameVersion: gameVersion || null,
+        loader: loader || null,
+        offset: 0,
+        limit: 20,
+      }
+    );
+    modrinthHits.value = res.hits;
+    pushLog(`Modrinth 搜索「${q}」：共 ${res.totalHits} 条，取前 ${res.hits.length} 条`);
+  } catch (e) {
+    pushLog("Modrinth 搜索失败: " + String(e));
+    showToast("搜索失败，看日志");
+  } finally {
+    modrinthBusy.value = false;
+  }
+}
+
+async function installFromModrinth(hit: ModrinthHit) {
+  if (!isTauri || installingModId.value) return;
+  installingModId.value = hit.projectId;
+  pushLog(`开始安装 ${hit.title}…`);
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const info = await invoke<ModInfo>("install_modrinth_mod", {
+      versionId: selectedId.value,
+      projectId: hit.projectId,
+    });
+    pushLog(`已安装 ${info.name} ${info.version} → ${info.fileName}`);
+    showToast(`${info.name} 安装完成`);
+    await loadMods();
+  } catch (e) {
+    pushLog("安装模组失败: " + String(e));
+    showToast("安装失败，看日志");
+  } finally {
+    installingModId.value = "";
+  }
+}
+
+
 const resourcePacks = ref<ResourcePackInfo[]>([]);
 const worlds = ref<WorldInfo[]>([]);
 const contentLoading = ref(false);
@@ -163,6 +287,7 @@ async function openContent(tab: ContentTab) {
   try {
     if (tab === "resourcepacks") await loadResourcePacks();
     else if (tab === "worlds") await loadWorlds();
+    else if (tab === "mods") await loadMods();
   } finally {
     contentLoading.value = false;
   }
@@ -1237,14 +1362,69 @@ onMounted(async () => {
           </button>
         </div>
 
-        <!-- 模组（后端由 worker 实现中） -->
+        <!-- 模组 -->
         <div v-if="contentTab === 'mods'">
-          <div class="install-empty">
-            模组管理正在开发中<br />
-            <span style="font-size: 12px">先用「打开 mods 文件夹」手动放</span>
+          <div class="searchwrap" style="margin-bottom: 8px">
+            <svg viewBox="0 0 24 24">
+              <circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" />
+            </svg>
+            <input
+              v-model="modrinthQuery"
+              class="searchinput"
+              type="text"
+              placeholder="在 Modrinth 搜索模组，回车"
+              @keyup.enter="searchModrinth"
+            />
           </div>
-          <div class="toolrow" style="justify-content: center">
+
+          <!-- Modrinth 结果 -->
+          <div v-if="modrinthHits.length" style="margin-bottom: 12px">
+            <div class="grouphead">Modrinth 搜索结果</div>
+            <div v-for="h in modrinthHits" :key="h.projectId" class="irow">
+              <span class="iname">
+                {{ h.title }}
+                <span style="color: var(--text3); font-size: 12px">
+                  · {{ humanSize(h.downloads) }} 下载
+                </span>
+              </span>
+              <button
+                class="ibtn"
+                :disabled="!!installingModId"
+                @click="installFromModrinth(h)"
+              >
+                {{ installingModId === h.projectId ? "安装中…" : "安装" }}
+              </button>
+            </div>
+          </div>
+          <div v-else-if="modrinthBusy" class="install-empty">搜索中…</div>
+
+          <!-- 本地模组 -->
+          <div class="grouphead">已安装 · {{ mods.length }}</div>
+          <div v-if="!mods.length" class="install-empty">
+            这个版本还没有模组<br />
+            <span style="font-size: 12px">上面搜一个，或者手动放进 mods 目录</span>
+          </div>
+          <div
+            v-for="m in mods"
+            :key="m.fileName"
+            class="irow"
+            :style="m.enabled ? '' : 'opacity: .55'"
+          >
+            <span class="iname">
+              {{ m.name }}
+              <span style="color: var(--text3); font-size: 12px">
+                · {{ m.version || "?" }} · {{ humanSize(m.sizeBytes) }}
+              </span>
+            </span>
+            <button class="ibtn" @click="toggleMod(m)">
+              {{ m.enabled ? "禁用" : "启用" }}
+            </button>
+            <button class="ibtn" @click="deleteMod(m)">删除</button>
+          </div>
+
+          <div class="toolrow">
             <button class="ghostbtn" @click="openMods">打开 mods 文件夹</button>
+            <button class="ghostbtn" @click="loadMods">刷新</button>
           </div>
         </div>
 
