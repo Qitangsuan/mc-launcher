@@ -12,6 +12,7 @@ pub mod mods;
 pub mod natives;
 pub mod paths;
 pub mod prepare;
+pub mod quilt;
 pub mod resourcepacks;
 pub mod version;
 pub mod worlds;

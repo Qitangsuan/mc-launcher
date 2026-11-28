@@ -93,6 +93,9 @@ const config = ref<LauncherConfig>({
 
 const configSaved = ref<LauncherConfig>({ ...config.value });
 
+/** 游戏是否在跑（决定启动按钮显示"启动"还是"停止"） */
+const gameRunning = ref(false);
+
 /** 微软登录默认隐藏（缺 Azure client_id；后端 core/microsoft.rs 实现完整） */
 const MS_LOGIN_ENABLED = false;
 
@@ -712,6 +715,30 @@ async function installFabric() {
   }
 }
 
+async function installQuilt() {
+  const v = selected.value;
+  if (!v || installingId.value || !isTauri) return;
+  installingId.value = v.id;
+  status.value = "正在装 Quilt";
+  pushLog(`给 ${v.gameVersion} 装 Quilt`);
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const newId = await invoke<string>("install_quilt", {
+      gameVersion: v.gameVersion,
+    });
+    pushLog(`Quilt 安装完成：${newId}`);
+    await loadVersions();
+    selectedId.value = newId;
+    showToast("Quilt 安装完成");
+  } catch (e) {
+    pushLog("Quilt 安装失败: " + String(e));
+    showToast("Quilt 安装失败，看日志");
+  } finally {
+    installingId.value = "";
+    progress.value = null;
+  }
+}
+
 async function installLoader(kind: "forge" | "neoforge") {
   const v = selected.value;
   if (!v || installingId.value || !isTauri) return;
@@ -766,6 +793,33 @@ async function installLoader(kind: "forge" | "neoforge") {
   }
 }
 
+/** 从后端问一次当前有没有游戏在跑 */
+async function refreshRunning() {
+  if (!isTauri) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const pid = await invoke<number | null>("running_game_pid");
+    gameRunning.value = typeof pid === "number";
+  } catch {
+    // 拿不到就保持现状，别误判成"没在跑"让按钮闪
+  }
+}
+
+async function stopGame() {
+  if (!isTauri) return;
+  status.value = "正在停止游戏…";
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("stop_game");
+    pushLog("已发送停止指令");
+    gameRunning.value = false;
+    status.value = "游戏已停止";
+  } catch (e) {
+    pushLog("停止游戏失败: " + String(e));
+    showToast("停止失败，看日志");
+  }
+}
+
 async function launch() {
   const v = selected.value;
   if (!v || launching.value) return;
@@ -793,9 +847,13 @@ async function launch() {
     }
     pushLog("游戏进程已拉起");
     status.value = "游戏已启动";
+    // 注意：这里不能把 gameRunning 置 true——launch_game 返回只代表 spawn 成功。
+    // 统一由下面 refreshRunning 拿后端真实 PID 判断，避免前后端状态打架。
+    await refreshRunning();
   } catch (e) {
     pushLog("启动失败: " + String(e));
     status.value = "启动失败";
+    gameRunning.value = false;
   } finally {
     launching.value = false;
     running.value = false;
@@ -807,6 +865,8 @@ onMounted(async () => {
   await loadVersions();
   await loadAccounts();
   await loadConfig();
+  // 启动时问一次后端：上次会不会留了个还在跑的游戏
+  await refreshRunning();
 
   if (isTauri) {
     try {
@@ -828,6 +888,7 @@ onMounted(async () => {
         pushLog(`游戏已退出（${version}，退出码 ${code}）`);
         status.value = code === 0 ? "游戏已退出" : `游戏退出，代码 ${code}`;
         running.value = false;
+        gameRunning.value = false;
       });
     } catch (e) {
       pushLog("事件监听失败: " + String(e));
@@ -963,6 +1024,15 @@ onMounted(async () => {
               v-if="selected && selected.loader === 'vanilla'"
               class="ghostbtn"
               :disabled="!!installingId"
+              @click="installQuilt"
+            >
+              <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+              装 Quilt
+            </button>
+            <button
+              v-if="selected && selected.loader === 'vanilla'"
+              class="ghostbtn"
+              :disabled="!!installingId"
               @click="installLoader('forge')"
             >
               <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
@@ -1069,7 +1139,16 @@ onMounted(async () => {
             </span>
           </button>
 
-          <button class="launchbtn" :disabled="launching || !selected" @click="launch">
+          <button
+            v-if="gameRunning"
+            class="launchbtn stop"
+            :disabled="launching"
+            @click="stopGame"
+          >
+            <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
+            <span>停止游戏</span>
+          </button>
+          <button v-else class="launchbtn" :disabled="launching || !selected" @click="launch">
             <span v-if="launching" class="spinner"></span>
             <svg v-else viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20" /></svg>
             <span>{{ launching ? "启动中" : "启动游戏" }}</span>
