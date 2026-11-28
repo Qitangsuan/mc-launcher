@@ -725,3 +725,41 @@ pub fn stop_game() -> Result<(), String> {
     }
     Ok(())
 }
+
+// ── 版本删除 ──
+
+/// 删除一个版本。
+///
+/// 隔离模式下 `versions/<id>/` 里可能有 mods、saves、配置，
+/// 这些会**一起删掉**——前端必须先弹确认框说清楚。
+#[tauri::command]
+pub fn delete_version(app: AppHandle, version_id: String) -> Result<(), String> {
+    paths::validate_id(&version_id)?;
+
+    // 有游戏在跑就一律不许删，避免删到正在读的文件
+    if running_game_pid().is_some() {
+        return Err("有游戏正在运行，先停止再删除版本".into());
+    }
+
+    let game_dir = paths::default_game_dir();
+    let dir = game_dir.join("versions").join(&version_id);
+    if !dir.exists() {
+        return Err(format!("版本 {version_id} 不存在"));
+    }
+
+    // 兜底：解析成真实路径后必须仍在 versions 目录**里面**
+    let canonical = dir
+        .canonicalize()
+        .map_err(|e| format!("解析版本目录失败: {e}"))?;
+    let versions_root = game_dir
+        .join("versions")
+        .canonicalize()
+        .map_err(|e| format!("解析 versions 目录失败: {e}"))?;
+    if canonical == versions_root || !canonical.starts_with(&versions_root) {
+        return Err("拒绝删除：目标不在 versions 目录内".into());
+    }
+
+    std::fs::remove_dir_all(&canonical).map_err(|e| format!("删除版本目录失败: {e}"))?;
+    push_log(&app, &format!("已删除版本 {version_id}"));
+    Ok(())
+}

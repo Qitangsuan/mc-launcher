@@ -17,6 +17,7 @@ pub fn run() {
             commands::version::launch_game,
             commands::version::running_game_pid,
             commands::version::stop_game,
+            commands::version::delete_version,
             commands::auth::get_account,
             commands::auth::get_accounts,
             commands::auth::switch_account,
