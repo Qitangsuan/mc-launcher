@@ -456,3 +456,26 @@ button:focus-visible, input:focus-visible, .vitem:focus-visible, .acc-chip:focus
 @media (prefers-reduced-motion: reduce) {
   * { transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
+
+/* ── 设置：内存行 ── */
+.memrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.memlabel {
+  font-size: 13px;
+  color: var(--text2);
+  flex: none;
+  min-width: 64px;
+}
+.meminput {
+  width: 88px;
+  flex: none;
+  height: 32px;
+}
+.memunit {
+  font-size: 12px;
+  color: var(--text3);
+}

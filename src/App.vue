@@ -70,8 +70,87 @@ const account = computed(
 );
 const nameInput = ref("");
 
+/** 启动器配置（与 Rust 端 LauncherConfig 同构） */
+interface LauncherConfig {
+  microsoftClientId: string;
+  isolateVersions: boolean;
+  maxMemoryMb: number | null;
+  minMemoryMb: number | null;
+  jvmArgs: string;
+  gameArgs: string;
+  downloadSource: string;
+}
+
+const config = ref<LauncherConfig>({
+  microsoftClientId: "",
+  isolateVersions: true,
+  maxMemoryMb: null,
+  minMemoryMb: null,
+  jvmArgs: "",
+  gameArgs: "",
+  downloadSource: "mirror",
+});
+
+const configSaved = ref<LauncherConfig>({ ...config.value });
+
+/** 设置是否改过（决定「保存」按钮的强调程度） */
+const configDirty = computed(() => {
+  return (
+    config.value.isolateVersions !== configSaved.value.isolateVersions ||
+    config.value.maxMemoryMb !== configSaved.value.maxMemoryMb ||
+    config.value.minMemoryMb !== configSaved.value.minMemoryMb ||
+    config.value.jvmArgs !== configSaved.value.jvmArgs ||
+    config.value.gameArgs !== configSaved.value.gameArgs ||
+    config.value.downloadSource !== configSaved.value.downloadSource
+  );
+});
+
 /** 微软登录默认隐藏（缺 Azure client_id） */
 const MS_LOGIN_ENABLED = false;
+
+async function loadConfig() {
+  if (!isTauri) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const loaded = await invoke<LauncherConfig>("get_config");
+    // 后端可能返回 null（None），统一成 undefined 便于 v-model.number 处理
+    config.value = { ...loaded };
+    configSaved.value = { ...loaded };
+  } catch (e) {
+    pushLog("读取配置失败: " + String(e));
+  }
+}
+
+async function saveConfig() {
+  if (!isTauri) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    // 空字符串转 null，避免 Rust 端收到 "" 解析失败
+    const payload = {
+      ...config.value,
+      maxMemoryMb:
+        config.value.maxMemoryMb === null ||
+        Number.isNaN(config.value.maxMemoryMb)
+          ? null
+          : config.value.maxMemoryMb,
+      minMemoryMb:
+        config.value.minMemoryMb === null ||
+        Number.isNaN(config.value.minMemoryMb)
+          ? null
+          : config.value.minMemoryMb,
+    };
+    await invoke("set_config", { config: payload });
+    configSaved.value = { ...config.value };
+    showToast("设置已保存");
+    pushLog(
+      `设置已保存（隔离 ${payload.isolateVersions ? "开" : "关"}，` +
+        `内存 ${payload.minMemoryMb ?? "默认"}–${payload.maxMemoryMb ?? "默认"} MB）`
+    );
+  } catch (e) {
+    pushLog("保存设置失败: " + String(e));
+    showToast("保存失败，看日志");
+  }
+}
 
 const isTauri =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -444,6 +523,7 @@ async function launch() {
 onMounted(async () => {
   await loadVersions();
   await loadAccounts();
+  await loadConfig();
 
   if (isTauri) {
     try {
@@ -868,6 +948,80 @@ onMounted(async () => {
               </svg>
               打开 mods 文件夹
             </button>
+          </div>
+        </div>
+
+        <div class="sec">
+          <div class="sec-label">启动设置</div>
+
+          <div class="toggleRow">
+            <span class="lbl">版本隔离</span>
+            <button
+              class="switch"
+              :class="{ on: config.isolateVersions }"
+              title="每个版本独立的 mods / saves / config"
+              @click="config.isolateVersions = !config.isolateVersions"
+            ></button>
+          </div>
+          <p class="about-sub" style="margin: 2px 0 12px">
+            开启后 mods、存档、配置各版本独立（HMCL 默认行为）；关闭则所有版本共用根目录
+          </p>
+
+          <div class="memrow">
+            <label class="memlabel">最小内存</label>
+            <input
+              v-model.number="config.minMemoryMb"
+              class="textinput meminput"
+              type="number"
+              min="256"
+              step="256"
+              placeholder="默认"
+            />
+            <span class="memunit">MB</span>
+          </div>
+          <div class="memrow">
+            <label class="memlabel">最大内存</label>
+            <input
+              v-model.number="config.maxMemoryMb"
+              class="textinput meminput"
+              type="number"
+              min="512"
+              step="512"
+              placeholder="默认"
+            />
+            <span class="memunit">MB</span>
+          </div>
+
+          <div style="margin-top: 12px">
+            <label class="memlabel">JVM 参数</label>
+            <input
+              v-model="config.jvmArgs"
+              class="textinput"
+              style="margin-top: 6px"
+              placeholder="例如 -XX:+UseG1GC -XX:MaxGCPauseMillis=50"
+            />
+          </div>
+          <div style="margin-top: 10px">
+            <label class="memlabel">游戏参数</label>
+            <input
+              v-model="config.gameArgs"
+              class="textinput"
+              style="margin-top: 6px"
+              placeholder="例如 --fullscreen"
+            />
+          </div>
+
+          <div class="toolrow" style="margin-top: 12px; align-items: center">
+            <button
+              class="solidbtn"
+              :disabled="!configDirty"
+              @click="saveConfig"
+            >
+              {{ configDirty ? "保存设置" : "已保存" }}
+            </button>
+            <span v-if="configDirty" class="about-sub" style="margin: 0">
+              有未保存的改动
+            </span>
           </div>
         </div>
 

@@ -381,6 +381,18 @@ pub async fn launch_game(app: AppHandle, version_id: String) -> Result<LaunchRep
     let libraries_dir = game_dir.join("libraries");
     let assets_dir = game_dir.join("assets");
     let version_dir = game_dir.join("versions").join(&version_id);
+
+    // 版本隔离：开着就把 --gameDir 指到 versions/<id>/，mods/saves/config 各版本独立
+    let config = crate::core::config::load();
+    let working_dir = paths::working_dir(&game_dir, &version_id, config.isolate_versions);
+    if config.isolate_versions {
+        if let Err(e) = paths::ensure_isolated_dirs(&working_dir) {
+            push_log(
+                &app,
+                &format!("创建隔离目录失败（{e}），退回全局目录"),
+            );
+        }
+    }
     let client_jar = version_dir.join(format!("{version_id}.jar"));
     let is_forge_like = version_id.to_ascii_lowercase().contains("forge");
 
@@ -473,7 +485,7 @@ pub async fn launch_game(app: AppHandle, version_id: String) -> Result<LaunchRep
 
     let game_vars = args::game_vars(
         &version_id,
-        &game_dir,
+        &working_dir,
         &assets_dir,
         &index_id,
         &username,
@@ -500,7 +512,7 @@ pub async fn launch_game(app: AppHandle, version_id: String) -> Result<LaunchRep
     cmd.args(&final_jvm);
     cmd.arg(&version.main_class);
     cmd.args(&game_args);
-    cmd.current_dir(&game_dir);
+    cmd.current_dir(&working_dir);
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
 
@@ -515,8 +527,8 @@ pub async fn launch_game(app: AppHandle, version_id: String) -> Result<LaunchRep
     let mut child = cmd.spawn().map_err(|e| format!("启动 Java 失败: {e}"))?;
     emit_progress(&app, "启动游戏", 1, 1);
 
-    // 日志同时落盘一份
-    let logs_dir = game_dir.join("logs");
+    // 日志同时落盘一份（隔离模式下各版本各一份，不会互相覆盖）
+    let logs_dir = working_dir.join("logs");
     let _ = std::fs::create_dir_all(&logs_dir);
     let log_file = std::fs::File::create(logs_dir.join("launcher-latest.log")).ok();
 

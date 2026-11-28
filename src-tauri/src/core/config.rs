@@ -1,12 +1,59 @@
-//! 启动器配置（目前只有微软 client_id）。
+//! 启动器配置。
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+fn default_true() -> bool {
+    true
+}
+
+fn default_source() -> String {
+    "mirror".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LauncherConfig {
     #[serde(default)]
     pub microsoft_client_id: String,
+
+    /// 版本隔离：每个版本独立的 mods / saves / config / resourcepacks。
+    /// 默认开，行为对齐 HMCL。
+    #[serde(default = "default_true")]
+    pub isolate_versions: bool,
+
+    /// 最大堆内存（MB）。None = 不传 -Xmx，用 JVM 默认。
+    #[serde(default)]
+    pub max_memory_mb: Option<u32>,
+
+    /// 最小堆内存（MB）。None = 不传 -Xms。
+    #[serde(default)]
+    pub min_memory_mb: Option<u32>,
+
+    /// 追加的 JVM 参数（空格分隔，支持 -Dkey=value 和 -XX:... ）
+    #[serde(default)]
+    pub jvm_args: String,
+
+    /// 追加的游戏参数（空格分隔）
+    #[serde(default)]
+    pub game_args: String,
+
+    /// 下载源："mirror"（BMCLAPI，默认）或 "official"
+    #[serde(default = "default_source")]
+    pub download_source: String,
+}
+
+impl Default for LauncherConfig {
+    fn default() -> Self {
+        Self {
+            microsoft_client_id: String::new(),
+            isolate_versions: true,
+            max_memory_mb: None,
+            min_memory_mb: None,
+            jvm_args: String::new(),
+            game_args: String::new(),
+            download_source: default_source(),
+        }
+    }
 }
 
 fn path() -> std::path::PathBuf {
@@ -25,4 +72,27 @@ pub fn save(config: &LauncherConfig) -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建配置目录失败: {e}"))?;
     let text = serde_json::to_string_pretty(config).map_err(|e| format!("序列化配置失败: {e}"))?;
     std::fs::write(path(), text).map_err(|e| format!("写入配置失败: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_is_isolated_and_mirror() {
+        let c = LauncherConfig::default();
+        assert!(c.isolate_versions, "版本隔离应默认开启");
+        assert_eq!(c.download_source, "mirror");
+        assert!(c.max_memory_mb.is_none());
+    }
+
+    #[test]
+    fn missing_fields_fall_back_to_defaults() {
+        // 老配置文件里只有 microsoftClientId，新字段应自动补默认值
+        let json = r#"{"microsoftClientId":"abc"}"#;
+        let c: LauncherConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(c.microsoft_client_id, "abc");
+        assert!(c.isolate_versions);
+        assert_eq!(c.download_source, "mirror");
+    }
 }
