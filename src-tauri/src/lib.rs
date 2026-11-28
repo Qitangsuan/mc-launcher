@@ -26,6 +26,9 @@ pub fn run() {
             commands::auth::ms_request_code,
             commands::auth::ms_complete_login,
             commands::auth::ms_refresh,
+            commands::settings::get_config,
+            commands::settings::set_config,
+            commands::settings::version_working_dir,
         ])
         .build(tauri::generate_context!());
 

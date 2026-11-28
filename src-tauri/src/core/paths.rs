@@ -27,6 +27,36 @@ pub fn version_json_path(game_dir: &std::path::Path, id: &str) -> PathBuf {
     game_dir.join("versions").join(id).join(format!("{id}.json"))
 }
 
+/// 版本隔离目录：`.minecraft/versions/<id>/`
+///
+/// 隔离开启时，这个目录就是 `--gameDir` 指向的位置，
+/// 里面的 `mods/` `saves/` `config/` `resourcepacks/` 各版本独立。
+pub fn version_working_dir(game_dir: &std::path::Path, version_id: &str) -> PathBuf {
+    game_dir.join("versions").join(version_id)
+}
+
+/// 实际传给游戏的 `--gameDir`：隔离开就指向版本目录，关就用根目录。
+pub fn working_dir(
+    game_dir: &std::path::Path,
+    version_id: &str,
+    isolate: bool,
+) -> PathBuf {
+    if isolate {
+        version_working_dir(game_dir, version_id)
+    } else {
+        game_dir.to_path_buf()
+    }
+}
+
+/// 隔离模式下需要预建的子目录。开着隔离但目录不存在时，
+/// MC 会自己去根目录找 mods，表现就是「隔离没生效」。
+pub fn ensure_isolated_dirs(working_dir: &std::path::Path) -> std::io::Result<()> {
+    for sub in ["mods", "resourcepacks", "saves", "config", "logs"] {
+        std::fs::create_dir_all(working_dir.join(sub))?;
+    }
+    Ok(())
+}
+
 /// 会参与路径拼接的标识符（版本 id、loader 版本号）必须先过这关，
 /// 否则 `..\..\..\Users\Public\x` 这类值能让安装写到游戏目录之外。
 pub fn validate_id(id: &str) -> Result<(), String> {
