@@ -3,10 +3,16 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
+
+/// 当前运行中的游戏进程 PID。
+///
+/// Java 进程一旦 spawn 就会交给等待线程，句柄拿不回来，所以只存 PID，
+/// 停止时用 `taskkill /T` 连子进程一起收。
+static RUNNING_PID: Mutex<Option<u32>> = Mutex::new(None);
 
 use crate::core::args;
 use crate::core::download::{DownloadSummary, DownloadTask, Downloader};
@@ -338,6 +344,31 @@ pub async fn install_fabric(app: AppHandle, game_version: String) -> Result<Stri
     Ok(id)
 }
 
+#[tauri::command]
+pub async fn install_quilt(app: AppHandle, game_version: String) -> Result<String, String> {
+    paths::validate_id(&game_version)?;
+    let game_dir = paths::default_game_dir();
+
+    emit_progress(&app, "获取 Quilt 版本", 0, 1);
+    let loaders = crate::core::quilt::list_loaders(&game_version).await?;
+    let loader = loaders
+        .iter()
+        .find(|l| l.stable)
+        .or_else(|| loaders.first())
+        .ok_or_else(|| format!("{game_version} 没有可用的 Quilt 加载器"))?
+        .clone();
+    emit_progress(&app, "获取 Quilt 版本", 1, 1);
+
+    push_log(
+        &app,
+        &format!("准备安装 Quilt {}（{game_version}）", loader.version),
+    );
+
+    let id = crate::core::quilt::install(&game_dir, &game_version, &loader.version).await?;
+    push_log(&app, &format!("Quilt 配置已写好：{id}"));
+    Ok(id)
+}
+
 fn push_log(app: &AppHandle, message: &str) {
     let _ = app.emit(
         "launcher-log",
@@ -527,6 +558,13 @@ pub async fn launch_game(app: AppHandle, version_id: String) -> Result<LaunchRep
     let mut child = cmd.spawn().map_err(|e| format!("启动 Java 失败: {e}"))?;
     emit_progress(&app, "启动游戏", 1, 1);
 
+    // 记下 PID，前端才能「停止游戏」。child 会被 move 进下面的等待线程，
+    // 所以这里先把 id 提出来存进全局。
+    let game_pid = child.id();
+    if let Ok(mut guard) = RUNNING_PID.lock() {
+        *guard = Some(game_pid);
+    }
+
     // 日志同时落盘一份（隔离模式下各版本各一份，不会互相覆盖）
     let logs_dir = working_dir.join("logs");
     let _ = std::fs::create_dir_all(&logs_dir);
@@ -559,6 +597,12 @@ pub async fn launch_game(app: AppHandle, version_id: String) -> Result<LaunchRep
             Ok(s) => s.code().unwrap_or(-1),
             Err(_) => -1,
         };
+        // 进程没了就把全局记录清掉，否则「停止游戏」会打一个不存在的 PID
+        if let Ok(mut guard) = RUNNING_PID.lock() {
+            if *guard == Some(game_pid) {
+                *guard = None;
+            }
+        }
         let _ = app_handle.emit(
             "game-exit",
             serde_json::json!({ "version": version_name, "code": code }),
@@ -592,4 +636,45 @@ fn pump_stream<R: std::io::Read + Send + 'static>(
         }
         let _ = app.emit("game-log", serde_json::json!({ "line": line }));
     }
+}
+
+// ── 游戏进程控制 ──
+
+/// 当前有没有游戏在跑（前端用来决定按钮显示"启动"还是"停止"）
+#[tauri::command]
+pub fn running_game_pid() -> Option<u32> {
+    RUNNING_PID.lock().ok().and_then(|g| *g)
+}
+
+/// 停止正在运行的游戏。
+///
+/// 用 	askkill /T 连子进程一起杀——Java 本身通常不派生子进程，
+/// 但某些模组（比如带独立进程的辅助工具）会，/T 更稳。
+#[tauri::command]
+pub fn stop_game() -> Result<(), String> {
+    let pid = RUNNING_PID
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .ok_or_else(|| "当前没有运行中的游戏".to_string())?;
+
+    let output = std::process::Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .output()
+        .map_err(|e| format!("调用 taskkill 失败: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return Err(format!(
+            "停止游戏失败：{}",
+            if stderr.trim().is_empty() { stdout.trim() } else { stderr.trim() }
+        ));
+    }
+
+    // 进程已经是死的了，先清掉记录；等待线程稍后也会再清一次（幂等）
+    if let Ok(mut guard) = RUNNING_PID.lock() {
+        *guard = None;
+    }
+    Ok(())
 }

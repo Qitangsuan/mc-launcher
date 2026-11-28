@@ -479,3 +479,12 @@ button:focus-visible, input:focus-visible, .vitem:focus-visible, .acc-chip:focus
   font-size: 12px;
   color: var(--text3);
 }
+
+/* 停止游戏按钮：用危险色，和绿色启动按钮区分开 */
+.launchbtn.stop {
+  background: #e57373;
+  color: #2a0a0a;
+}
+.launchbtn.stop:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
