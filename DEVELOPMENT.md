@@ -121,16 +121,30 @@
 - `install_version`：只看 json 存在不校验可解析，半截 JSON 会永久卡死
 - `fabric::install`：远程响应里的 id 直接当目录名，补 id 校验
 
+### 后续已补修（2026-11-27 核对代码确认）
+
+> 这三项原先挂在下面的「没修」清单里，实际早已修好，文档漏更新。
+> 派活给子代理前请先看这一节，别照旧清单重复劳动。
+
+- **下载器重试** —— `download.rs` 已有 `FetchError::{Retryable, Fatal}` 分类 +
+  `fetch_attempt`，3 次指数退避（500ms / 1s / 2s）
+- **sha1 不再阻塞 tokio** —— `sha1_file_async` 走 `spawn_blocking`，32KB 流式读；
+  同步版 `sha1_file` 保留但标注了「async 代码里请用异步版」
+- **Java 扫描不再重复** —— `java.rs` 有 `JavaCache` + 30s TTL（`OnceLock<Mutex<..>>`），
+  `java_download` 装完调 `invalidate_java_cache()`；锁中毒用 `unwrap_or_else(|p| p.into_inner())` 恢复
+
 ### 记录了但没修（评估后收益低或改动大）
 
 - `windows_version_string` 硬编码 Win10 版本号（要加 winreg 依赖，MC 的 Windows 规则几乎不用 os.version）
-- 下载器无重试；`sha1_file` 用同步读阻塞 tokio；`regex` 每次 rule 都重新编译
+- `regex` 每次 rule 都重新编译
 - asset index 下载后不校验 sha1；`java_download` 的 zip 防护可被 `a/../../b` 绕过
-- `find_all` 一次启动扫描 3 次 + 每次 `java -version`（启动白等几秒）
 - 各处 `reqwest::Client::new()` 无超时
 - 游戏进程无法停止（没保存 Child 句柄）
 - `${clientid}` / `${auth_xuid}` 恒空（微软账号缺 xuid）
 - `expand` 按 HashMap 顺序替换，替换值含 `${}` 会被二次替换
 - 日志固定写 `launcher-latest.log`，同时跑两个版本会互相覆盖
+- **1.12.2 及更早的 legacy assets 未映射到 `assets/virtual/legacy/`** —— 能启动但没声音没材质
+- 下载无取消 / 暂停
+- Quilt 只在 `manifest.rs` 里能被识别成 loader 类型，**没有安装实现**（README 那行写的是「Fabric / Quilt｜✅ Fabric」，别误读成 Quilt 也做了）
 
 
