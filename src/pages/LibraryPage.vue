@@ -122,6 +122,8 @@
             </template>
             <button v-else class="ghost remove" :aria-label="'删除 ' + server.name" :disabled="busy"
               @click="confirmAddress = server.address">删除</button>
+            <button v-if="confirmAddress !== server.address" class="ghost" :disabled="busy"
+              @click="launchServer(server)">启动进服</button>
           </li>
         </ul>
       </template>
@@ -139,7 +141,7 @@
 import { computed, onMounted, ref } from "vue";
 import {
   worlds, mods, resourcePacks, selected, enabledModCount, isTauri, pushLog, showToast, versionBatch,
-  loadWorlds, loadMods, loadResourcePacks, humanTime, humanSize, loaderLabel, go,
+  loadWorlds, loadMods, loadResourcePacks, humanTime, humanSize, loaderLabel, go, launch,
   versions, selectedId, config, sharedWorlds,
   loadSharedWorlds, copyWorld, copySharedWorld, backupWorld, deleteWorld,
 } from "../launcher";
@@ -165,6 +167,9 @@ async function doCopyWorld(dirName: string, targetId: string) {
 }
 async function doCopyShared(dirName: string) {
   await copySharedWorld(dirName);
+}
+async function launchServer(server: Server) {
+  await launch(server.address);
 }
 async function doDeleteWorld(dirName: string) {
   confirmWorld.value = "";
