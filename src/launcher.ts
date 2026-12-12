@@ -17,6 +17,7 @@ export interface LauncherConfig {
   jvmArgs: string;
   gameArgs: string;
   downloadSource: string;
+  downloadConcurrency: number;
   authlibServer: string;
 }
 export interface ResourcePackInfo { fileName: string; displayName: string; sizeBytes: number; path: string; }
@@ -80,6 +81,7 @@ export const config = ref<LauncherConfig>({
   jvmArgs: "",
   gameArgs: "",
   downloadSource: "mirror",
+  downloadConcurrency: 8,
   authlibServer: "",
 });
 export const configSaved = ref<LauncherConfig>({ ...config.value });
@@ -130,7 +132,8 @@ export const configDirty = computed(() => {
     config.value.minMemoryMb !== configSaved.value.minMemoryMb ||
     config.value.jvmArgs !== configSaved.value.jvmArgs ||
     config.value.gameArgs !== configSaved.value.gameArgs ||
-    config.value.downloadSource !== configSaved.value.downloadSource
+    config.value.downloadSource !== configSaved.value.downloadSource ||
+    config.value.downloadConcurrency !== configSaved.value.downloadConcurrency
   );
 });
 export const filteredMods = computed(() => {

@@ -10,6 +10,10 @@ fn default_source() -> String {
     "mirror".to_string()
 }
 
+fn default_concurrency() -> u32 {
+    8
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LauncherConfig {
@@ -41,6 +45,10 @@ pub struct LauncherConfig {
     #[serde(default = "default_source")]
     pub download_source: String,
 
+    /// 并发下载数（1-16，默认 8）
+    #[serde(default = "default_concurrency")]
+    pub download_concurrency: u32,
+
     /// 第三方验证服务器（authlib-injector），空 = 不启用。
     /// 填了之后启动会注入 `-javaagent:authlib-injector.jar=<地址>`。
     #[serde(default)]
@@ -57,6 +65,7 @@ impl Default for LauncherConfig {
             jvm_args: String::new(),
             game_args: String::new(),
             download_source: default_source(),
+            download_concurrency: default_concurrency(),
             authlib_server: String::new(),
         }
     }
@@ -89,6 +98,7 @@ mod tests {
         let c = LauncherConfig::default();
         assert!(c.isolate_versions, "版本隔离应默认开启");
         assert_eq!(c.download_source, "mirror");
+        assert_eq!(c.download_concurrency, 8);
         assert!(c.max_memory_mb.is_none());
     }
 
@@ -100,5 +110,6 @@ mod tests {
         assert_eq!(c.microsoft_client_id, "abc");
         assert!(c.isolate_versions);
         assert_eq!(c.download_source, "mirror");
+        assert_eq!(c.download_concurrency, 8);
     }
 }

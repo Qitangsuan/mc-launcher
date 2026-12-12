@@ -139,8 +139,19 @@
             </div>
             <label class="sw"><input type="checkbox" checked disabled /><span></span></label>
           </div>
+          <div class="row">
+            <div class="row-main">
+              <span class="lbl">并发下载数</span>
+              <span class="desc">同时下载的文件数（1-16，默认 8；网络差可调低）</span>
+            </div>
+            <input class="textinput num" type="number" min="1" max="16" v-model.number="config.downloadConcurrency" />
+          </div>
         </div>
-        <p class="set-note">本轮重构保留了后端已有的镜像 / 官方切换；并发数设置等下一轮接。</p>
+        <div class="save-row">
+          <span class="save-hint">{{ configDirty ? "有未保存的修改" : "设置已保存" }}</span>
+          <button class="launch save-btn" :disabled="!configDirty" @click="saveConfig">保存设置</button>
+        </div>
+        <p class="set-note">下载源与并发数保存在 config.json，保存后下次下载生效。</p>
       </section>
 
       <section v-if="settingsTab === 'about'" class="set-sec">
@@ -195,4 +206,5 @@ const tabs: { label: string; value: typeof settingsTab.value }[] = [
 .save-hint { font-size: var(--fs-12); color: var(--muted); }
 .save-btn { height: 42px; padding: 0 26px; font-size: var(--fs-13); border: 0; cursor: pointer; }
 .save-btn:disabled { opacity: .55; cursor: default; }
+.num { width: 90px; }
 </style>
