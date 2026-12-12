@@ -174,7 +174,11 @@ async fn ensure_files(
         }
     }
 
-    let downloader = Downloader::new(8);
+    let downloader = Downloader::new(
+        crate::core::config::load()
+            .download_concurrency
+            .clamp(1, 16) as usize,
+    );
     let lib_summary = download_with_progress(app, &downloader, tasks, "下载库文件").await;
 
     if !lib_summary.failed.is_empty() {
