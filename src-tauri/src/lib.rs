@@ -9,6 +9,7 @@ pub fn run() {
             commands::version::scan_versions,
             commands::version::list_remote_versions,
             commands::version::install_version,
+            commands::cancel_install,
             commands::version::install_fabric,
             commands::version::install_quilt,
             commands::version::list_forge_versions,

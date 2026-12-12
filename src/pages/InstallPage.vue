@@ -37,7 +37,10 @@
               <b v-if="installingId === v.id">下载中 {{ pct }}%</b>
             </span>
             <span class="vact">
-              <span v-if="isInstalled(v.id)" class="vdone"><svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5" /></svg>已安装</span>
+              <button v-if="cancellableVersion === v.id" class="ghost cancel" :disabled="cancelling" @click.stop="cancelInstall">
+                {{ cancelling ? "取消中…" : "取消下载" }}
+              </button>
+              <span v-else-if="isInstalled(v.id)" class="vdone"><svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5" /></svg>已安装</span>
               <button v-else class="ghost" :disabled="!!installingId" @click.stop="install(v.id)">{{ installingId === v.id ? "安装中…" : "安装" }}</button>
             </span>
             <span v-if="installingId === v.id" class="progress"><i :style="{ width: pct + '%' }"></i></span>
@@ -79,7 +82,7 @@ import { computed, onMounted, watch } from "vue";
 import {
   remoteVersions, remoteLoading, installSearch, installFilter, installPick, installPickLoader,
   groupedRemote, installedGames, installingId, pct, gameDir, isTauri,
-  loadRemote, install, installVersionWithLoader,
+  loadRemote, install, installVersionWithLoader, cancellableVersion, cancelling, cancelInstall,
 } from "../launcher";
 
 const loaders: { label: string; value: "vanilla" | "fabric" | "forge" | "neoforge" | "quilt" }[] = [
@@ -139,6 +142,8 @@ watch(remoteVersions, (list) => {
 .vdate { font-size: var(--fs-12); color: var(--muted); }
 .vdate b { color: var(--green); font-weight: 600; }
 .vact { display: flex; justify-content: flex-end; }
+.vact .cancel { color: var(--danger); }
+.vact .cancel:disabled { cursor: wait; }
 .vact .ghost { height: 30px; padding: 0 14px; }
 .vdone { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-12); color: var(--muted); }
 .vdone svg { width: 14px; height: 14px; stroke: var(--green); stroke-width: 2.2; fill: none; stroke-linecap: round; stroke-linejoin: round; }

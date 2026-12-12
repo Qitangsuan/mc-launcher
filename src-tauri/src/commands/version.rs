@@ -143,8 +143,8 @@ async fn ensure_files(
     app: &AppHandle,
     game_dir: &Path,
     version_id: &str,
-) -> Result<(version::VersionJson, DownloadSummary, DownloadSummary), String> {
-    let version = version::load_resolved(game_dir, version_id)?;
+    version: &version::VersionJson,
+) -> Result<(DownloadSummary, DownloadSummary, std::path::PathBuf), String> {
     let features: HashMap<String, bool> = HashMap::new();
 
     // 隔离开时 legacy 资源要落到版本目录下（resources/ 在 gameDir 里）
@@ -193,44 +193,21 @@ async fn ensure_files(
     }
 
     let mut asset_summary = DownloadSummary::default();
+    let mut game_assets = assets_dir.clone();
     if let Some(index) = &version.asset_index {
+        paths::validate_id(&index.id)?;
         let index_dir = assets_dir.join("indexes");
         tokio::fs::create_dir_all(&index_dir)
             .await
             .map_err(|e| format!("创建索引目录失败: {e}"))?;
         let index_path = index_dir.join(format!("{}.json", index.id));
 
-        let need = match crate::core::download::sha1_file(&index_path) {
-            Some(existing) => !existing.eq_ignore_ascii_case(&index.sha1),
-            None => true,
-        };
-
-        if need {
-            emit_progress(app, "下载资源索引", 0, 1);
-            let client = reqwest::Client::new();
-            let resp = client
-                .get(&index.url)
-                .send()
-                .await
-                .map_err(|e| format!("下载资源索引失败: {e}"))?;
-            if !resp.status().is_success() {
-                return Err(format!("下载资源索引失败: HTTP {}", resp.status()));
-            }
-            let bytes = resp
-                .bytes()
-                .await
-                .map_err(|e| format!("读取资源索引失败: {e}"))?;
-            tokio::fs::write(&index_path, &bytes)
-                .await
-                .map_err(|e| format!("写入资源索引失败: {e}"))?;
-            emit_progress(app, "下载资源索引", 1, 1);
-        }
-
-        let text = tokio::fs::read_to_string(&index_path)
-            .await
-            .map_err(|e| format!("读取资源索引失败: {e}"))?;
-        let json: serde_json::Value =
-            serde_json::from_str(&text).map_err(|e| format!("解析资源索引失败: {e}"))?;
+        let json = downloader
+            .asset_index(index, &index_path, || {
+                emit_progress(app, "下载资源索引", 0, 1)
+            })
+            .await?;
+        emit_progress(app, "资源索引校验完成", 1, 1);
         let asset_tasks = prepare::asset_tasks(&json, &assets_dir);
         asset_summary = download_with_progress(app, &downloader, asset_tasks, "下载资源文件").await;
 
@@ -243,6 +220,7 @@ async fn ensure_files(
                     app,
                     &format!("已建立 legacy 资源映射：{}", target.display()),
                 );
+                game_assets = target;
             }
             Ok(None) => {}
             Err(e) => {
@@ -268,7 +246,7 @@ async fn ensure_files(
         }
     }
 
-    Ok((version, lib_summary, asset_summary))
+    Ok((lib_summary, asset_summary, game_assets))
 }
 
 #[derive(Serialize)]
@@ -284,8 +262,12 @@ pub struct LaunchReport {
 #[tauri::command]
 pub async fn install_version(app: AppHandle, version_id: String) -> Result<usize, String> {
     paths::validate_id(&version_id)?;
+    crate::core::download::run_install(&version_id, install_files(&app, &version_id)).await
+}
+
+async fn install_files(app: &AppHandle, version_id: &str) -> Result<usize, String> {
     let game_dir = paths::default_game_dir();
-    let version_dir = game_dir.join("versions").join(&version_id);
+    let version_dir = game_dir.join("versions").join(version_id);
     tokio::fs::create_dir_all(&version_dir)
         .await
         .map_err(|e| format!("创建版本目录失败: {e}"))?;
@@ -297,8 +279,8 @@ pub async fn install_version(app: AppHandle, version_id: String) -> Result<usize
         Ok(text) => serde_json::from_str::<serde_json::Value>(&text).is_err(),
         Err(_) => true,
     };
-    if need_json {
-        emit_progress(&app, "获取版本信息", 0, 1);
+    let new_json = if need_json {
+        emit_progress(app, "获取版本信息", 0, 1);
         let client = reqwest::Client::new();
         let manifest: serde_json::Value = client
             .get(MANIFEST_URL)
@@ -313,9 +295,8 @@ pub async fn install_version(app: AppHandle, version_id: String) -> Result<usize
             .get("versions")
             .and_then(|v| v.as_array())
             .and_then(|arr| {
-                arr.iter().find(|item| {
-                    item.get("id").and_then(|i| i.as_str()) == Some(version_id.as_str())
-                })
+                arr.iter()
+                    .find(|item| item.get("id").and_then(|i| i.as_str()) == Some(version_id))
             })
             .and_then(|item| item.get("url"))
             .and_then(|u| u.as_str())
@@ -326,19 +307,32 @@ pub async fn install_version(app: AppHandle, version_id: String) -> Result<usize
             .get(&url)
             .send()
             .await
+            .and_then(reqwest::Response::error_for_status)
             .map_err(|e| format!("下载版本 JSON 失败: {e}"))?
             .bytes()
             .await
             .map_err(|e| format!("读取版本 JSON 失败: {e}"))?;
-        tokio::fs::write(&json_path, &bytes)
-            .await
-            .map_err(|e| format!("写入版本 JSON 失败: {e}"))?;
-        emit_progress(&app, "获取版本信息", 1, 1);
-    }
+        emit_progress(app, "获取版本信息", 1, 1);
+        Some(bytes)
+    } else {
+        None
+    };
 
-    let (_version, lib_summary, asset_summary) =
-        ensure_files(&app, &game_dir, &version_id).await?;
-    emit_progress(&app, "安装完成", 1, 1);
+    let version = if let Some(bytes) = &new_json {
+        let meta = serde_json::from_slice(bytes).map_err(|e| format!("解析版本 JSON 失败: {e}"))?;
+        version::resolve_parents(&game_dir, version_id, meta)?
+    } else {
+        version::load_resolved(&game_dir, version_id)?
+    };
+    let (lib_summary, asset_summary, _) = ensure_files(app, &game_dir, version_id, &version).await?;
+    // 同步处理 legacy 资源期间也可能收到取消；在最后一次提交之前交还执行权。
+    tokio::task::yield_now().await;
+    // 扫描器以版本 JSON 为已安装标志。取消时保留已校验的缓存，但不发布新版本。
+    if let Some(bytes) = new_json {
+        crate::core::download::publish(&json_path, &bytes)
+            .map_err(|e| format!("写入版本 JSON 失败: {e}"))?;
+    }
+    emit_progress(app, "安装完成", 1, 1);
     Ok(lib_summary.downloaded + asset_summary.downloaded)
 }
 
@@ -425,8 +419,9 @@ pub async fn install_forge(
 pub async fn launch_game(app: AppHandle, version_id: String) -> Result<LaunchReport, String> {
     paths::validate_id(&version_id)?;
     let game_dir = paths::default_game_dir();
-    let (version, lib_summary, asset_summary) =
-        ensure_files(&app, &game_dir, &version_id).await?;
+    let version = version::load_resolved(&game_dir, &version_id)?;
+    let (lib_summary, asset_summary, game_assets_dir) =
+        ensure_files(&app, &game_dir, &version_id, &version).await?;
     let features: HashMap<String, bool> = HashMap::new();
 
     let libraries_dir = game_dir.join("libraries");
@@ -545,9 +540,11 @@ pub async fn launch_game(app: AppHandle, version_id: String) -> Result<LaunchRep
         version.version_type.clone()
     };
 
-    // legacy 版本（1.6 之前）的 --assetsDir 要指向游戏目录下的 resources/，
-    // 1.7~1.12 的 virtual 指向 assets/virtual/<id>/，现代版本才是 assets 根。
-    let game_assets_dir = {
+    // 有索引时复用已验证的映射结果，不再从磁盘读第二份未经验证的 JSON。
+    // 只有旧版描述未附 assetIndex 时才尝试从本地 assets 名称恢复映射。
+    let game_assets_dir = if version.asset_index.is_some() {
+        game_assets_dir
+    } else {
         let index_path = assets_dir.join("indexes").join(format!("{index_id}.json"));
         let legacy = std::fs::read_to_string(&index_path)
             .ok()
@@ -612,24 +609,31 @@ pub async fn launch_game(app: AppHandle, version_id: String) -> Result<LaunchRep
         *guard = Some(game_pid);
     }
 
-    // 日志同时落盘一份（隔离模式下各版本各一份，不会互相覆盖）
-    let logs_dir = working_dir.join("logs");
-    let _ = std::fs::create_dir_all(&logs_dir);
-    let log_file = std::fs::File::create(logs_dir.join("launcher-latest.log")).ok();
+    // stdout 和 stderr 共用同一把锁，防止一行内容被另一条流截断。
+    let log_file = match open_game_log(&working_dir, &version_id, game_pid) {
+        Ok((path, file)) => {
+            push_log(&app, &format!("游戏日志：{}", path.display()));
+            Some(Arc::new(Mutex::new(file)))
+        }
+        Err(e) => {
+            push_log(&app, &format!("创建游戏日志失败，仅显示实时日志：{e}"));
+            None
+        }
+    };
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 
     if let Some(stdout) = stdout {
         let app_handle = app.clone();
-        let log_file = log_file.as_ref().and_then(|f| f.try_clone().ok());
+        let log_file = log_file.clone();
         std::thread::spawn(move || {
             pump_stream(app_handle, stdout, log_file);
         });
     }
     if let Some(stderr) = stderr {
         let app_handle = app.clone();
-        let log_file = log_file.as_ref().and_then(|f| f.try_clone().ok());
+        let log_file = log_file.clone();
         std::thread::spawn(move || {
             pump_stream(app_handle, stderr, log_file);
         });
@@ -665,11 +669,34 @@ pub async fn launch_game(app: AppHandle, version_id: String) -> Result<LaunchRep
     })
 }
 
+fn open_game_log(
+    working_dir: &Path,
+    version: &str,
+    pid: u32,
+) -> std::io::Result<(std::path::PathBuf, std::fs::File)> {
+    let dir = working_dir.join("logs");
+    std::fs::create_dir_all(&dir)?;
+    // version 已由 launch_game 校验。PID 可能复用，独占创建防止覆盖历史记录。
+    let base = format!("launcher-{version}-{pid}");
+    let mut path = dir.join(format!("{base}.log"));
+    let mut suffix = 0u64;
+    loop {
+        match std::fs::File::create_new(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                suffix += 1;
+                path = dir.join(format!("{base}-{suffix}.log"));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 /// 逐行读子进程输出，推给前端并写文件
 fn pump_stream<R: std::io::Read + Send + 'static>(
     app: AppHandle,
     stream: R,
-    mut file: Option<std::fs::File>,
+    file: Option<Arc<Mutex<std::fs::File>>>,
 ) {
     use std::io::Write;
 
@@ -678,7 +705,8 @@ fn pump_stream<R: std::io::Read + Send + 'static>(
         let Ok(line) = line else {
             break;
         };
-        if let Some(f) = file.as_mut() {
+        if let Some(file) = &file {
+            let mut f = file.lock().unwrap_or_else(|e| e.into_inner());
             let _ = writeln!(f, "{line}");
         }
         let _ = app.emit("game-log", serde_json::json!({ "line": line }));
@@ -762,4 +790,33 @@ pub fn delete_version(app: AppHandle, version_id: String) -> Result<(), String> 
     std::fs::remove_dir_all(&canonical).map_err(|e| format!("删除版本目录失败: {e}"))?;
     push_log(&app, &format!("已删除版本 {version_id}"));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn regression_shared_log_dir_preserves_parallel_runs() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/test-temp")
+            .join(format!("parallel-logs-{}", std::process::id()));
+        let (a, mut first) = open_game_log(&root, "1.21", 101).unwrap();
+        first.write_all(b"first").unwrap();
+        let (b, mut second) = open_game_log(&root, "26.2", 102).unwrap();
+        second.write_all(b"second").unwrap();
+        first.write_all(b" still running").unwrap();
+        drop((first, second));
+        let (c, third) = open_game_log(&root, "1.21", 101).unwrap();
+        drop(third);
+        let contents = (
+            std::fs::read_to_string(&a).unwrap(),
+            std::fs::read_to_string(&b).unwrap(),
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_ne!(a, b);
+        assert_ne!(a, c, "PID 复用不能截断旧日志");
+        assert_eq!(contents, ("first still running".into(), "second".into()));
+    }
 }

@@ -58,6 +58,9 @@ export const logs = ref<string[]>([]);
 export const remoteVersions = ref<RemoteVersion[]>([]);
 export const remoteLoading = ref(false);
 export const installingId = ref("");
+// 加载器也复用 installingId，只有原版下载任务可发送取消请求。
+export const cancellableVersion = ref("");
+export const cancelling = ref(false);
 export const installPct = ref(0);
 export const progress = ref<DownloadProgress | null>(null);
 export const installSearch = ref("");
@@ -384,26 +387,49 @@ export async function loadRemote() {
   }
 }
 
-export async function install(id: string) {
-  if (!isTauri || installingId.value) return;
+export async function cancelInstall() {
+  const versionId = cancellableVersion.value;
+  if (!isTauri || !versionId || cancelling.value) return;
+  cancelling.value = true;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("cancel_install", { versionId });
+    // 等原 install_version 确认中止后再释放安装锁，不能仅在页面上清空进度。
+  } catch (e) {
+    if (cancellableVersion.value !== versionId) return;
+    cancelling.value = false;
+    pushLog("取消下载失败：" + String(e));
+    showToast("未能取消，请重试");
+  }
+}
+
+export async function install(id: string): Promise<boolean> {
+  if (!isTauri || installingId.value) return false;
   installingId.value = id;
   installPct.value = 0;
   status.value = "正在安装 " + id;
   pushLog("开始安装 " + id);
   try {
     const { invoke } = await import("@tauri-apps/api/core");
+    cancellableVersion.value = id;
     const count = await invoke<number>("install_version", { versionId: id });
+    cancellableVersion.value = "";
     pushLog("安装完成：" + id + "（下载 " + count + " 个文件）");
     status.value = "已安装 " + id;
     await loadVersions();
     selectedId.value = id;
     showToast(id + " 安装完成");
     page.value = "home";
+    return true;
   } catch (e) {
-    pushLog("安装失败: " + String(e));
-    status.value = "安装失败";
-    showToast("安装失败");
+    const cancelled = String(e) === "安装已取消";
+    status.value = cancelled ? "已取消下载 " + id : "安装失败";
+    pushLog(cancelled ? status.value + "，已下载的文件可复用" : "安装失败: " + String(e));
+    showToast(status.value);
+    return false;
   } finally {
+    cancellableVersion.value = "";
+    cancelling.value = false;
     installingId.value = "";
     installPct.value = 0;
     progress.value = null;
@@ -417,8 +443,8 @@ export async function installVersionWithLoader(
 ) {
   if (!isTauri || installingId.value) return;
   installPickLoader.value = loader;
-  await install(versionId);
-  if (loader === "vanilla") return;
+  const installed = await install(versionId);
+  if (!installed || loader === "vanilla") return;
   const exists = versions.value.some((v) => v.id === versionId);
   if (!exists) {
     showToast("原版没装上，加载器跳过");

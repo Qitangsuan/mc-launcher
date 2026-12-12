@@ -34,7 +34,7 @@
 - [x] Java 自动下载（Adoptium Temurin JRE，按版本要求选）
 - [x] Fabric 支持
 - [x] **Forge / NeoForge 支持**（四个坑已修，见下）
-- [x] 游戏日志接界面（管道捕获 + 落盘 launcher-latest.log + 自动滚动）
+- [x] 游戏日志接界面（管道捕获、按版本和进程独立落盘、自动滚动）
 - [x] mods 文件夹按钮
 - [x] 打包 exe / msi / nsis
 
@@ -133,18 +133,23 @@
 - **Java 扫描不再重复** —— `java.rs` 有 `JavaCache` + 30s TTL（`OnceLock<Mutex<..>>`），
   `java_download` 装完调 `invalidate_java_cache()`；锁中毒用 `unwrap_or_else(|p| p.into_inner())` 恢复
 
+### 启动与下载回归（2026-12-12）
+
+- 启动器在游戏工作目录的 `logs/` 下按版本和 PID 独占创建日志；重名时追加序号。
+- 原版安装可从版本行和状态栏取消。取消后保留完整缓存，不发布新版本描述，也不串联安装加载器。
+- 参数只展开原模板，值中的占位符不递归处理。资源索引在缓存复用或下载发布前校验 SHA-1、声明大小及结构。
+- 在 `src-tauri` 下用 `cargo test regression_` 重跑这组回归用例。
+
 ### 记录了但没修（评估后收益低或改动大）
 
 - `windows_version_string` 硬编码 Win10 版本号（要加 winreg 依赖，MC 的 Windows 规则几乎不用 os.version）
 - `regex` 每次 rule 都重新编译
-- asset index 下载后不校验 sha1；`java_download` 的 zip 防护可被 `a/../../b` 绕过
+- `java_download` 的 zip 防护可被 `a/../../b` 绕过
 - 各处 `reqwest::Client::new()` 无超时
 - 游戏进程无法停止（没保存 Child 句柄）
 - `${clientid}` / `${auth_xuid}` 恒空（微软账号缺 xuid）
-- `expand` 按 HashMap 顺序替换，替换值含 `${}` 会被二次替换
-- 日志固定写 `launcher-latest.log`，同时跑两个版本会互相覆盖
 - **1.12.2 及更早的 legacy assets 未映射到 `assets/virtual/legacy/`** —— 能启动但没声音没材质
-- 下载无取消 / 暂停
+- 暂不支持暂停；原版版本安装已支持取消
 - Quilt 只在 `manifest.rs` 里能被识别成 loader 类型，**没有安装实现**（README 那行写的是「Fabric / Quilt｜✅ Fabric」，别误读成 Quilt 也做了）
 
 

@@ -163,7 +163,15 @@ fn read_version_json(game_dir: &Path, id: &str) -> Result<VersionJson, String> {
 
 /// 读版本 JSON，并沿 inheritsFrom 链向上合并
 pub fn load_resolved(game_dir: &Path, id: &str) -> Result<VersionJson, String> {
-    let mut merged = read_version_json(game_dir, id)?;
+    resolve_parents(game_dir, id, read_version_json(game_dir, id)?)
+}
+
+/// 新装时从已下载的内存数据合并，成功前不发布给本地版本扫描器。
+pub(crate) fn resolve_parents(
+    game_dir: &Path,
+    id: &str,
+    mut merged: VersionJson,
+) -> Result<VersionJson, String> {
     let mut parent_id = merged.inherits_from.clone();
     let mut depth = 0;
 

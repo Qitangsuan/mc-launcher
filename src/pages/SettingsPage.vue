@@ -165,7 +165,7 @@
             <a class="ghost" href="#" @click.prevent="go('home')">启动页</a>
           </div>
         </div>
-        <p class="set-note">日志在 %APPDATA%\mc-launcher\launcher-latest.log，游戏日志同目录。</p>
+        <p class="set-note">游戏日志在游戏工作目录的 logs 下，文件名包含版本和进程号。启动时可在日志面板查看完整路径。</p>
       </section>
     </div>
   </div>
