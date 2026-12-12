@@ -104,7 +104,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import {
-  worlds, mods, resourcePacks, selected, enabledModCount, isTauri, pushLog, showToast,
+  worlds, mods, resourcePacks, selected, enabledModCount, isTauri, pushLog, showToast, versionBatch,
   loadWorlds, loadMods, loadResourcePacks, humanTime, humanSize, loaderLabel, go,
 } from "../launcher";
 
@@ -164,9 +164,9 @@ async function removeServer(server: Server) {
 
 onMounted(() => {
   loadServers();
-  loadWorlds();
-  loadMods();
-  loadResourcePacks();
+  loadWorlds(versionBatch.value);
+  loadMods(versionBatch.value);
+  loadResourcePacks(versionBatch.value);
 });
 </script>
 

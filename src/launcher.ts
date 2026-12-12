@@ -337,10 +337,53 @@ export async function saveConfig() {
     configSaved.value = { ...config.value };
     showToast("设置已保存");
     pushLog("设置已保存（隔离 " + (payload.isolateVersions ? "开" : "关") + "）");
+    refreshVersionContent();
   } catch (e) {
     pushLog("保存设置失败: " + String(e));
     showToast("保存失败，看日志");
   }
+}
+
+/* ── 版本上下文 ── */
+/** 每次切换版本或影响内容路径的配置变更时递增；旧批次的异步结果直接丢弃 */
+export const versionBatch = ref(0);
+
+function isStaleVersion(batch: number, versionId: string): boolean {
+  return batch !== versionBatch.value || versionId !== selectedId.value;
+}
+
+/** 统一版本切换入口：清空旧版本内容，再按新版本并行加载 */
+export function selectVersion(id: string) {
+  if (id === selectedId.value) return;
+  selectedId.value = id;
+  versionBatch.value += 1;
+  const batch = versionBatch.value;
+  mods.value = [];
+  worlds.value = [];
+  resourcePacks.value = [];
+  modUpdates.value = [];
+  modrinthHits.value = [];
+  detailMod.value = null;
+  if (!isTauri) return;
+  void loadMods(batch);
+  void loadWorlds(batch);
+  void loadResourcePacks(batch);
+}
+
+/** 隔离设置、游戏目录等影响内容路径的配置变更后，重读当前版本内容 */
+export function refreshVersionContent() {
+  versionBatch.value += 1;
+  const batch = versionBatch.value;
+  mods.value = [];
+  worlds.value = [];
+  resourcePacks.value = [];
+  modUpdates.value = [];
+  modrinthHits.value = [];
+  detailMod.value = null;
+  if (!isTauri) return;
+  void loadMods(batch);
+  void loadWorlds(batch);
+  void loadResourcePacks(batch);
 }
 
 /* ── 版本 ── */
@@ -359,7 +402,7 @@ export async function loadVersions() {
       status.value = "浏览器预览模式";
     }
     if (versions.value.length && !selectedId.value) {
-      selectedId.value = versions.value[0].id;
+      selectVersion(versions.value[0].id);
     }
   } catch (e) {
     status.value = "扫描失败";
@@ -417,7 +460,7 @@ export async function install(id: string): Promise<boolean> {
     pushLog("安装完成：" + id + "（下载 " + count + " 个文件）");
     status.value = "已安装 " + id;
     await loadVersions();
-    selectedId.value = id;
+    selectVersion(id);
     showToast(id + " 安装完成");
     page.value = "home";
     return true;
@@ -630,12 +673,15 @@ export async function launch() {
 }
 
 /* ── 模组 ── */
-export async function loadMods() {
+export async function loadMods(batch?: number) {
   if (!isTauri) { mods.value = MOCK_MODS; return; }
-  if (!selectedId.value) return;
+  const versionId = selectedId.value;
+  if (!versionId) return;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    mods.value = await invoke<ModInfo[]>("scan_mods", { versionId: selectedId.value });
+    const list = await invoke<ModInfo[]>("scan_mods", { versionId });
+    if (batch !== undefined && isStaleVersion(batch, versionId)) return;
+    mods.value = list;
   } catch (e) {
     pushLog("读取模组失败: " + String(e));
   }
@@ -643,15 +689,22 @@ export async function loadMods() {
 
 export async function toggleMod(m: ModInfo) {
   if (!isTauri) return;
+  const versionId = selectedId.value;
+  if (!versionId) return;
+  const batch = versionBatch.value;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
     const newName = await invoke<string>("set_mod_enabled", {
-      versionId: selectedId.value,
+      versionId,
       fileName: m.fileName,
       enabled: !m.enabled,
     });
+    if (isStaleVersion(batch, versionId)) {
+      pushLog("版本已切换，忽略旧版本的模组操作：" + newName);
+      return;
+    }
     pushLog((m.enabled ? "禁用" : "启用") + "模组：" + newName);
-    await loadMods();
+    await loadMods(batch);
   } catch (e) {
     pushLog("切换模组状态失败: " + String(e));
   }
@@ -659,12 +712,19 @@ export async function toggleMod(m: ModInfo) {
 
 export async function deleteMod(m: ModInfo) {
   if (!isTauri) return;
+  const versionId = selectedId.value;
+  if (!versionId) return;
+  const batch = versionBatch.value;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("delete_mod", { versionId: selectedId.value, fileName: m.fileName });
+    await invoke("delete_mod", { versionId, fileName: m.fileName });
+    if (isStaleVersion(batch, versionId)) {
+      pushLog("版本已切换，忽略旧版本的删除结果");
+      return;
+    }
     pushLog("已删除模组：" + m.name);
     if (detailMod.value?.fileName === m.fileName) detailMod.value = null;
-    await loadMods();
+    await loadMods(batch);
     showToast("已删除");
   } catch (e) {
     pushLog("删除模组失败: " + String(e));
@@ -699,17 +759,24 @@ export async function searchModrinth() {
 
 export async function installFromModrinth(hit: ModrinthHit) {
   if (!isTauri || installingModId.value) return;
+  const versionId = selectedId.value;
+  if (!versionId) return;
+  const batch = versionBatch.value;
   installingModId.value = hit.projectId;
   pushLog("开始安装 " + hit.title + "…");
   try {
     const { invoke } = await import("@tauri-apps/api/core");
     const info = await invoke<ModInfo>("install_modrinth_mod", {
-      versionId: selectedId.value,
+      versionId,
       projectId: hit.projectId,
     });
+    if (isStaleVersion(batch, versionId)) {
+      pushLog("版本已切换，忽略旧版本的模组安装：" + info.name);
+      return;
+    }
     pushLog("已安装 " + info.name + " " + info.version + " → " + info.fileName);
     showToast(info.name + " 安装完成");
-    await loadMods();
+    await loadMods(batch);
   } catch (e) {
     pushLog("安装模组失败: " + String(e));
     showToast("安装失败，看日志");
@@ -720,11 +787,14 @@ export async function installFromModrinth(hit: ModrinthHit) {
 
 export async function checkModUpdates() {
   if (!isTauri || updateChecking.value) return;
+  const versionId = selectedId.value;
+  if (!versionId) return;
   updateChecking.value = true;
   status.value = "正在检查模组更新…";
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    const updates = await invoke<ModUpdate[]>("check_mod_updates", { versionId: selectedId.value });
+    const updates = await invoke<ModUpdate[]>("check_mod_updates", { versionId });
+    if (versionId !== selectedId.value) return;
     modUpdates.value = updates;
     pushLog(updates.length ? "发现 " + updates.length + " 个可更新模组" : "所有模组都是最新版");
     showToast(updates.length ? updates.length + " 个可更新" : "已是最新");
@@ -733,18 +803,25 @@ export async function checkModUpdates() {
     showToast("检查失败，看日志");
   } finally {
     updateChecking.value = false;
-    status.value = "就绪";
+    if (versionId === selectedId.value) status.value = "就绪";
   }
 }
 
 export async function applyUpdate(u: ModUpdate) {
   if (!isTauri) return;
+  const versionId = selectedId.value;
+  if (!versionId) return;
+  const batch = versionBatch.value;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("apply_mod_update", { versionId: selectedId.value, update: u });
+    await invoke("apply_mod_update", { versionId, update: u });
+    if (isStaleVersion(batch, versionId)) {
+      pushLog("版本已切换，忽略旧版本的更新结果");
+      return;
+    }
     pushLog(u.name + " 已更新到 " + u.latestVersion);
     modUpdates.value = modUpdates.value.filter((x) => x.fileName !== u.fileName);
-    await loadMods();
+    await loadMods(batch);
     showToast("更新完成");
   } catch (e) {
     pushLog("应用更新失败: " + String(e));
@@ -764,23 +841,29 @@ export async function openModsDir() {
 }
 
 /* ── 资源包 / 存档 ── */
-export async function loadResourcePacks() {
+export async function loadResourcePacks(batch?: number) {
   if (!isTauri) { resourcePacks.value = MOCK_RPS; return; }
-  if (!selectedId.value) return;
+  const versionId = selectedId.value;
+  if (!versionId) return;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    resourcePacks.value = await invoke<ResourcePackInfo[]>("scan_resourcepacks", { versionId: selectedId.value });
+    const list = await invoke<ResourcePackInfo[]>("scan_resourcepacks", { versionId });
+    if (batch !== undefined && isStaleVersion(batch, versionId)) return;
+    resourcePacks.value = list;
   } catch (e) {
     pushLog("读取资源包失败: " + String(e));
   }
 }
 
-export async function loadWorlds() {
+export async function loadWorlds(batch?: number) {
   if (!isTauri) { worlds.value = MOCK_WORLDS; return; }
-  if (!selectedId.value) return;
+  const versionId = selectedId.value;
+  if (!versionId) return;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    worlds.value = await invoke<WorldInfo[]>("scan_worlds", { versionId: selectedId.value });
+    const list = await invoke<WorldInfo[]>("scan_worlds", { versionId });
+    if (batch !== undefined && isStaleVersion(batch, versionId)) return;
+    worlds.value = list;
   } catch (e) {
     pushLog("读取存档失败: " + String(e));
   }
@@ -788,11 +871,18 @@ export async function loadWorlds() {
 
 export async function deleteResourcePack(fileName: string) {
   if (!isTauri) return;
+  const versionId = selectedId.value;
+  if (!versionId) return;
+  const batch = versionBatch.value;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("delete_resourcepack", { versionId: selectedId.value, fileName });
+    await invoke("delete_resourcepack", { versionId, fileName });
+    if (isStaleVersion(batch, versionId)) {
+      pushLog("版本已切换，忽略旧版本的删除结果");
+      return;
+    }
     pushLog("已删除资源包：" + fileName);
-    await loadResourcePacks();
+    await loadResourcePacks(batch);
     showToast("已删除");
   } catch (e) {
     pushLog("删除失败: " + String(e));
@@ -813,9 +903,11 @@ export async function openResourcePacksDir() {
 
 export async function backupWorld(dirName: string) {
   if (!isTauri) return;
+  const versionId = selectedId.value;
+  if (!versionId) return;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    const path = await invoke<string>("backup_world", { versionId: selectedId.value, dirName });
+    const path = await invoke<string>("backup_world", { versionId, dirName });
     pushLog("已备份存档：" + path);
     showToast("备份完成");
   } catch (e) {
@@ -826,11 +918,18 @@ export async function backupWorld(dirName: string) {
 
 export async function deleteWorld(dirName: string) {
   if (!isTauri) return;
+  const versionId = selectedId.value;
+  if (!versionId) return;
+  const batch = versionBatch.value;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("delete_world", { versionId: selectedId.value, dirName });
+    await invoke("delete_world", { versionId, dirName });
+    if (isStaleVersion(batch, versionId)) {
+      pushLog("版本已切换，忽略旧版本的删除结果");
+      return;
+    }
     pushLog("已删除存档：" + dirName);
-    await loadWorlds();
+    await loadWorlds(batch);
     showToast("已删除");
   } catch (e) {
     pushLog("删除存档失败: " + String(e));

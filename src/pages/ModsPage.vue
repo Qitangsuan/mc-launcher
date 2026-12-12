@@ -123,7 +123,7 @@ import {
   mods, modsQuery, modsFilter, filteredMods, enabledModCount, modUpdates, updateChecking,
   detailMod, viewMod, closeModDetail, toggleMod, deleteMod, checkModUpdates, applyUpdate,
   openModsDir, modrinthQuery, modrinthHits, modrinthBusy, installingModId,
-  searchModrinth, installFromModrinth, selected, loaderLabel, isTauri, humanSize, go, loadMods,
+  searchModrinth, installFromModrinth, selected, loaderLabel, isTauri, humanSize, go, loadMods, versionBatch,
 } from "../launcher";
 
 function hasMod(modId: string) {
@@ -137,7 +137,7 @@ async function applyAllUpdates() {
 }
 
 onMounted(() => {
-  loadMods();
+  loadMods(versionBatch.value);
 });
 </script>
 

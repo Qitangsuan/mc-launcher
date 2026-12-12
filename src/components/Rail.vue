@@ -38,12 +38,7 @@
 </template>
 
 <script setup lang="ts">
-import { versions, selectedId, account, go, openSettings, cubeColors, loaderLabel, loadMods } from "../launcher";
-
-async function selectVersion(id: string) {
-  selectedId.value = id;
-  await loadMods();
-}
+import { versions, selectedId, account, go, openSettings, cubeColors, loaderLabel, selectVersion } from "../launcher";
 </script>
 
 <style scoped>

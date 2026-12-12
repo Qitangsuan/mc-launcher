@@ -75,7 +75,7 @@
 <script setup lang="ts">
 import { computed, onMounted } from "vue";
 import {
-  selected, versions, worlds, account, launching, gameRunning,
+  selected, versions, worlds, account, launching, gameRunning, versionBatch,
   launch, stopGame, loadWorlds, humanTime, humanSize, loaderLabel, go, openSettings,
 } from "../launcher";
 
@@ -92,7 +92,7 @@ function thumbBg3(i: number) {
 }
 
 onMounted(() => {
-  loadWorlds();
+  loadWorlds(versionBatch.value);
 });
 </script>
 
