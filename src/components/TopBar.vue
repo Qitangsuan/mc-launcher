@@ -41,11 +41,11 @@ import {
   selected, versions, selectedId, loaderLabel,
 } from "../launcher";
 
-import { isTauri } from "../launcher";
+import { isTauri, selectVersion } from "../launcher";
 
 const pickerEl = ref<HTMLDetailsElement | null>(null);
 function pick(id: string) {
-  selectedId.value = id;
+  selectVersion(id);
   if (pickerEl.value) pickerEl.value.open = false;
 }
 
