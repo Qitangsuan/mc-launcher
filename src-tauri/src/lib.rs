@@ -44,6 +44,8 @@ pub fn run() {
             commands::content::delete_world,
             commands::content::open_saves_dir,
             commands::content::import_world,
+            commands::content::scan_shared_worlds,
+            commands::content::copy_world,
             commands::servers::list_servers,
             commands::servers::add_server,
             commands::servers::remove_server,

@@ -916,6 +916,58 @@ export async function backupWorld(dirName: string) {
   }
 }
 
+/* ── 存档复制（跨版本 / 共享目录） ── */
+export const sharedWorlds = ref<WorldInfo[]>([]);
+
+export async function loadSharedWorlds() {
+  if (!isTauri) { sharedWorlds.value = []; return; }
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    sharedWorlds.value = await invoke<WorldInfo[]>("scan_shared_worlds");
+  } catch (e) {
+    pushLog("读取共享存档失败: " + String(e));
+  }
+}
+
+/** 把当前版本的世界复制到另一个版本（targetVersionId 为空串表示共享目录） */
+export async function copyWorld(dirName: string, targetVersionId: string) {
+  if (!isTauri) return null;
+  const versionId = selectedId.value;
+  if (!versionId) return null;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const path = await invoke<string>("copy_world", { sourceVersionId: versionId, dirName, targetVersionId });
+    pushLog("已复制存档到：" + path);
+    showToast("复制完成");
+    await loadWorlds(versionBatch.value);
+    await loadSharedWorlds();
+    return path;
+  } catch (e) {
+    pushLog("复制存档失败: " + String(e));
+    showToast("复制失败，看日志");
+    return null;
+  }
+}
+
+/** 把共享目录的世界复制到当前版本 */
+export async function copySharedWorld(dirName: string) {
+  if (!isTauri) return null;
+  const versionId = selectedId.value;
+  if (!versionId) return null;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const path = await invoke<string>("copy_world", { sourceVersionId: "", dirName, targetVersionId: versionId });
+    pushLog("已从共享目录复制存档：" + path);
+    showToast("已复制到当前版本");
+    await loadWorlds(versionBatch.value);
+    return path;
+  } catch (e) {
+    pushLog("复制共享存档失败: " + String(e));
+    showToast("复制失败，看日志");
+    return null;
+  }
+}
+
 export async function deleteWorld(dirName: string) {
   if (!isTauri) return;
   const versionId = selectedId.value;

@@ -55,3 +55,17 @@ pub fn open_saves_dir(version_id: String) -> Result<String, String> {
 pub fn import_world(version_id: String, source_path: String) -> Result<String, String> {
     worlds::import(&version_id, std::path::Path::new(&source_path))
 }
+
+#[tauri::command]
+pub fn scan_shared_worlds() -> Result<Vec<WorldInfo>, String> {
+    worlds::scan_shared()
+}
+
+#[tauri::command]
+pub fn copy_world(
+    source_version_id: String,
+    dir_name: String,
+    target_version_id: String,
+) -> Result<String, String> {
+    worlds::copy(&source_version_id, &dir_name, &target_version_id)
+}

@@ -8,7 +8,7 @@
     <section>
       <div class="sec-head"><h2>最近存档</h2><span class="count">{{ worlds.length }} 个</span></div>
       <div class="grid3">
-        <a v-for="(w, i) in worlds.slice(0, 6)" :key="w.dirName" class="savecard" href="#" @click.prevent>
+        <div v-for="(w, i) in worlds.slice(0, 6)" :key="w.dirName" class="savecard">
           <span class="sthumb">
             <svg viewBox="0 0 320 118" preserveAspectRatio="none">
               <rect width="320" height="118" :fill="thumbBg(i)" />
@@ -23,9 +23,43 @@
             <span class="sname">{{ w.displayName }}</span>
             <span class="smeta">{{ humanTime(w.lastPlayed) }} · {{ humanSize(w.sizeBytes) }}</span>
           </span>
-        </a>
+          <div class="world-actions">
+            <button class="ghost mini" title="备份成 zip" @click.stop="backupWorld(w.dirName)">备份</button>
+            <details class="copy-menu">
+              <summary class="ghost mini">复制到…</summary>
+              <div class="copy-list">
+                <button
+                  v-for="v in otherVersions"
+                  :key="v.id"
+                  class="ghost mini"
+                  @click.stop="doCopyWorld(w.dirName, v.id)"
+                >{{ v.id }}</button>
+                <button v-if="isolate" class="ghost mini" @click.stop="doCopyWorld(w.dirName, '')">共享目录</button>
+              </div>
+            </details>
+            <button
+              class="ghost mini"
+              :class="{ danger: confirmWorld === w.dirName }"
+              @click.stop="confirmWorld === w.dirName ? doDeleteWorld(w.dirName) : (confirmWorld = w.dirName)"
+            >{{ confirmWorld === w.dirName ? "确认删除" : "删除" }}</button>
+          </div>
+        </div>
       </div>
       <div v-if="!worlds.length" class="empty-block">还没有存档。启动游戏后创建的存档会出现在这里。</div>
+      <div v-if="isolate && sharedWorlds.length" class="shared-block">
+        <div class="sec-head"><h2>共享目录存档</h2><span class="count">{{ sharedWorlds.length }} 个 · 可复制到当前版本</span></div>
+        <div class="grid3">
+          <div v-for="w in sharedWorlds.slice(0, 6)" :key="'shared-' + w.dirName" class="savecard shared">
+            <span class="sbody">
+              <span class="sname">{{ w.displayName }}</span>
+              <span class="smeta">{{ humanTime(w.lastPlayed) }} · {{ humanSize(w.sizeBytes) }}</span>
+            </span>
+            <div class="world-actions">
+              <button class="ghost mini" @click.stop="doCopyShared(w.dirName)">复制过来</button>
+            </div>
+          </div>
+        </div>
+      </div>
     </section>
 
     <section>
@@ -106,6 +140,8 @@ import { computed, onMounted, ref } from "vue";
 import {
   worlds, mods, resourcePacks, selected, enabledModCount, isTauri, pushLog, showToast, versionBatch,
   loadWorlds, loadMods, loadResourcePacks, humanTime, humanSize, loaderLabel, go,
+  versions, selectedId, config, sharedWorlds,
+  loadSharedWorlds, copyWorld, copySharedWorld, backupWorld, deleteWorld,
 } from "../launcher";
 
 function thumbBg(i: number) { return ["#7db36a", "#8aa7c6", "#e8c98a"][i % 3]; }
@@ -121,6 +157,19 @@ const busy = ref(false);
 const loaded = ref(false);
 const confirmAddress = ref("");
 const serverCount = computed(() => loaded.value ? servers.value.length : "—");
+const otherVersions = computed(() => versions.value.filter((v) => v.id !== selectedId.value));
+const isolate = computed(() => config.value.isolateVersions);
+const confirmWorld = ref("");
+async function doCopyWorld(dirName: string, targetId: string) {
+  await copyWorld(dirName, targetId);
+}
+async function doCopyShared(dirName: string) {
+  await copySharedWorld(dirName);
+}
+async function doDeleteWorld(dirName: string) {
+  confirmWorld.value = "";
+  await deleteWorld(dirName);
+}
 const serverSection = ref<HTMLElement>();
 const nameInput = ref<HTMLInputElement>();
 
@@ -167,6 +216,7 @@ onMounted(() => {
   loadWorlds(versionBatch.value);
   loadMods(versionBatch.value);
   loadResourcePacks(versionBatch.value);
+  loadSharedWorlds();
 });
 </script>
 
@@ -217,4 +267,14 @@ section { margin-bottom: 26px; }
 .server-info span { display: block; margin-top: 4px; font: var(--fs-12) var(--mono); color: var(--muted); }
 .server-list .remove { color: var(--danger); }
 .server-list .remove:hover { border-color: var(--danger); }
+
+.world-actions { display: flex; gap: 6px; align-items: center; justify-content: flex-end; padding: 0 12px 12px; }
+.world-actions .mini { font-size: 11px; padding: 3px 9px; height: auto; }
+.world-actions .mini.danger { color: #ff9a9a; border-color: rgba(255, 120, 120, 0.45); }
+.copy-menu { position: relative; }
+.copy-menu summary { list-style: none; cursor: pointer; }
+.copy-menu summary::-webkit-details-marker { display: none; }
+.copy-list { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 30; display: grid; gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-14); padding: 6px; min-width: 180px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+.shared-block { margin-top: 18px; }
+.savecard.shared { border-style: dashed; }
 </style>
