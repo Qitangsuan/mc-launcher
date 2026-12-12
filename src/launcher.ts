@@ -635,14 +635,14 @@ export async function stopGame() {
   }
 }
 
-export async function launch() {
+export async function launch(server?: string) {
   const v = selected.value;
   if (!v || launching.value) return;
   launching.value = true;
   if (autoLogs.value) showLogs.value = true;
   status.value = "正在启动 " + v.id;
   running.value = true;
-  pushLog("准备启动 " + v.id + "（账号 " + (account.value?.username ?? "Player") + "）");
+  pushLog("准备启动 " + v.id + "（账号 " + (account.value?.username ?? "Player") + "）" + (server ? " · 直连 " + server : ""));
   try {
     if (isTauri) {
       const { invoke } = await import("@tauri-apps/api/core");
@@ -652,7 +652,7 @@ export async function launch() {
         downloaded: number;
         skipped: number;
         nativesExtracted: number;
-      }>("launch_game", { versionId: v.id });
+      }>("launch_game", { versionId: v.id, server: server ?? null });
       pushLog("Java " + report.javaMajor + "：" + report.javaPath);
       pushLog("下载 " + report.downloaded + " · 跳过 " + report.skipped + " · natives " + report.nativesExtracted);
     } else {

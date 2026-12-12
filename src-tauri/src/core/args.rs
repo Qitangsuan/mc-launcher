@@ -72,6 +72,43 @@ pub fn split_legacy(s: &str) -> Vec<String> {
     s.split_whitespace().map(|x| x.to_string()).collect()
 }
 
+/// 解析 `[::1]:25565` / `play.example.org:25565` / `play.example.org` 形式的服务器地址。
+/// 返回 (host, port)，省略端口时默认 25565。
+pub fn parse_server_address(input: &str) -> Result<(String, u16), String> {
+    let s = input.trim();
+    if s.is_empty() {
+        return Err("服务器地址为空".into());
+    }
+    let (host, port) = if let Some(rest) = s.strip_prefix('[') {
+        let (ip, suffix) = rest.split_once(']').ok_or("IPv6 地址缺少右括号")?;
+        let port = if suffix.is_empty() {
+            None
+        } else {
+            Some(suffix.strip_prefix(':').ok_or("端口格式不正确")?)
+        };
+        (format!("[{ip}]"), port)
+    } else if let Some((h, p)) = s.rsplit_once(':') {
+        if !h.is_empty() && !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) {
+            (h.to_string(), Some(p))
+        } else {
+            (s.to_string(), None)
+        }
+    } else {
+        (s.to_string(), None)
+    };
+    if host.is_empty() {
+        return Err("服务器地址为空".into());
+    }
+    let port: u16 = match port {
+        None => 25565,
+        Some(p) => p.parse().map_err(|_| "端口必须是 1-65535 的整数".to_string())?,
+    };
+    if port == 0 {
+        return Err("端口必须是 1-65535 的整数".into());
+    }
+    Ok((host, port))
+}
+
 /// 只匹配原始参数中的占位符，插入值中的美元符号和占位符都是字面量。
 pub fn expand(args: &[String], vars: &HashMap<String, String>) -> Vec<String> {
     static PLACEHOLDER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -202,6 +239,22 @@ mod tests {
         let vars = HashMap::from([("a".into(), "${b}".into()), ("b".into(), "${a}".into())]);
         let input = ["${a}|${b}|${missing}|${a}".to_owned()];
         assert_eq!(expand(&input, &vars), ["${b}|${a}|${missing}|${b}"]);
+    }
+
+    #[test]
+    fn parse_server_address_defaults_port() {
+        assert_eq!(parse_server_address("play.example.org").unwrap(), ("play.example.org".to_string(), 25565));
+        assert_eq!(parse_server_address("127.0.0.1:25566").unwrap(), ("127.0.0.1".to_string(), 25566));
+        assert_eq!(parse_server_address("[::1]:25567").unwrap(), ("[::1]".to_string(), 25567));
+        assert_eq!(parse_server_address("  example.org  ").unwrap(), ("example.org".to_string(), 25565));
+    }
+
+    #[test]
+    fn parse_server_address_rejects_invalid() {
+        assert!(parse_server_address("").is_err());
+        assert!(parse_server_address("host:0").is_err());
+        assert!(parse_server_address("host:99999").is_err());
+        assert!(parse_server_address("[::1").is_err());
     }
 
     #[test]

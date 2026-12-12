@@ -416,7 +416,11 @@ pub async fn install_forge(
 }
 
 #[tauri::command]
-pub async fn launch_game(app: AppHandle, version_id: String) -> Result<LaunchReport, String> {
+pub async fn launch_game(
+    app: AppHandle,
+    version_id: String,
+    server: Option<String>,
+) -> Result<LaunchReport, String> {
     paths::validate_id(&version_id)?;
     let game_dir = paths::default_game_dir();
     let version = version::load_resolved(&game_dir, &version_id)?;
@@ -569,7 +573,15 @@ pub async fn launch_game(app: AppHandle, version_id: String) -> Result<LaunchRep
         &user_type,
         &version_type,
     );
-    let game_args = args::expand(&raw_game_args, &game_vars);
+    let mut game_args = args::expand(&raw_game_args, &game_vars);
+    if let Some(addr) = server.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let (host, port) = crate::core::args::parse_server_address(addr)?;
+        game_args.push("--server".into());
+        game_args.push(host.clone());
+        game_args.push("--port".into());
+        game_args.push(port.to_string());
+        push_log(&app, &format!("直连服务器：{host}:{port}"));
+    }
 
     emit_progress(&app, "启动游戏", 0, 1);
 
