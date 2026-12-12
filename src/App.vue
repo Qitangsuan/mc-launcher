@@ -5,6 +5,7 @@
       <Rail v-if="page === 'home' || page === 'library'" />
       <HomePage v-if="page === 'home'" />
       <LibraryPage v-else-if="page === 'library'" />
+      <ResourcePacksPage v-else-if="page === 'resourcepacks'" />
       <InstallPage v-else-if="page === 'install'" />
       <ModsPage v-else-if="page === 'mods'" />
       <SettingsPage v-else-if="page === 'settings'" />
@@ -26,6 +27,7 @@ import StatusBar from "./components/StatusBar.vue";
 import LogPanel from "./components/LogPanel.vue";
 import HomePage from "./pages/HomePage.vue";
 import LibraryPage from "./pages/LibraryPage.vue";
+import ResourcePacksPage from "./pages/ResourcePacksPage.vue";
 import InstallPage from "./pages/InstallPage.vue";
 import ModsPage from "./pages/ModsPage.vue";
 import SettingsPage from "./pages/SettingsPage.vue";

@@ -72,7 +72,7 @@
           </span>
           <span class="cat-bottom"><span class="cat-num">{{ mods.length }}</span><span class="ghost">管理</span></span>
         </a>
-        <a class="catcard" href="#" @click.prevent="go('mods')">
+        <a class="catcard" href="#" @click.prevent="go('resourcepacks')">
           <span class="cat-top">
             <span class="cat-icon"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg></span>
             <span><span class="cat-name">资源包</span><span class="cat-sub">已加载 {{ resourcePacks.length }} 个</span></span>

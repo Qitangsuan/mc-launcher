@@ -112,6 +112,21 @@ pub fn delete(version_id: &str, file_name: &str) -> Result<(), String> {
 }
 
 /// 把外部 zip 复制进资源包目录（同名覆盖）
+/// 校验 ZIP 是资源包：能打开，且任意层级存在 pack.mcmeta
+fn validate_zip(source: &Path) -> Result<(), String> {
+    let file = std::fs::File::open(source).map_err(|e| format!("打开 ZIP 失败: {e}"))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("不是有效的 ZIP: {e}"))?;
+    for i in 0..zip.len() {
+        if let Ok(entry) = zip.by_index(i) {
+            let name = entry.name().replace('\\', "/");
+            if name == "pack.mcmeta" || name.ends_with("/pack.mcmeta") {
+                return Ok(());
+            }
+        }
+    }
+    Err("不是资源包：ZIP 里没有 pack.mcmeta".into())
+}
+
 pub fn import(version_id: &str, source: &Path) -> Result<String, String> {
     let file_name = source
         .file_name()
@@ -121,11 +136,24 @@ pub fn import(version_id: &str, source: &Path) -> Result<String, String> {
     if !source.is_file() {
         return Err(format!("源文件不存在: {}", source.display()));
     }
+    validate_zip(source)?;
 
     let dir = dir(version_id)?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建资源包目录失败: {e}"))?;
     let target = dir.join(&file_name);
-    std::fs::copy(source, &target).map_err(|e| format!("复制失败: {e}"))?;
+    if target.exists() {
+        return Err(format!("资源包已存在：{file_name}，先删除或改名再导入"));
+    }
+    // 先写同目录临时文件，成功了再改名发布，避免半截文件占用正式名
+    let temp = dir.join(format!(".{file_name}.{}.tmp", std::process::id()));
+    if let Err(e) = std::fs::copy(source, &temp) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("复制失败: {e}"));
+    }
+    if let Err(e) = std::fs::rename(&temp, &target) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("发布资源包失败: {e}"));
+    }
     Ok(target.display().to_string())
 }
 
@@ -158,5 +186,37 @@ mod tests {
     fn accepts_normal_zip() {
         assert!(check_file_name("清爽材质.zip").is_ok());
         assert!(check_file_name("Pack.ZIP").is_ok());
+    }
+
+    #[test]
+    fn rejects_zip_without_pack_mcmeta() {
+        let base = std::env::temp_dir().join(format!("mc-rp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let zip_path = base.join("bad.zip");
+        let file = std::fs::File::create(&zip_path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        zip.start_file("readme.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut zip, b"hi").unwrap();
+        zip.finish().unwrap();
+        assert!(validate_zip(&zip_path).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn accepts_zip_with_nested_pack_mcmeta() {
+        let base = std::env::temp_dir().join(format!("mc-rp-ok-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let zip_path = base.join("ok.zip");
+        let file = std::fs::File::create(&zip_path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        zip.start_file("MyPack/pack.mcmeta", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut zip, br#"{"pack":{"pack_format":34,"description":"t"}}"#).unwrap();
+        zip.finish().unwrap();
+        assert!(validate_zip(&zip_path).is_ok());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
