@@ -72,15 +72,20 @@ pub fn split_legacy(s: &str) -> Vec<String> {
     s.split_whitespace().map(|x| x.to_string()).collect()
 }
 
-/// 替换 ${xxx} 占位符
+/// 只匹配原始参数中的占位符，插入值中的美元符号和占位符都是字面量。
 pub fn expand(args: &[String], vars: &HashMap<String, String>) -> Vec<String> {
+    static PLACEHOLDER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\$\{([^{}]+)\}").expect("有效的占位符表达式")
+    });
     args.iter()
         .map(|arg| {
-            let mut s = arg.clone();
-            for (key, value) in vars {
-                s = s.replace(&format!("${{{key}}}"), value);
-            }
-            s
+            PLACEHOLDER
+                .replace_all(arg, |captures: &regex::Captures<'_>| {
+                    vars.get(&captures[1])
+                        .cloned()
+                        .unwrap_or_else(|| captures[0].to_owned())
+                })
+                .into_owned()
         })
         .collect()
 }
@@ -190,6 +195,14 @@ mod tests {
     }
 
     // ---------- expand ----------
+
+    #[test]
+    fn regression_expand_does_not_rescan_inserted_values() {
+        // 双向引用保证不论 HashMap 的迭代顺序如何，旧算法必定出错。
+        let vars = HashMap::from([("a".into(), "${b}".into()), ("b".into(), "${a}".into())]);
+        let input = ["${a}|${b}|${missing}|${a}".to_owned()];
+        assert_eq!(expand(&input, &vars), ["${b}|${a}|${missing}|${b}"]);
+    }
 
     #[test]
     fn expand_replaces_placeholders_with_var_values() {
