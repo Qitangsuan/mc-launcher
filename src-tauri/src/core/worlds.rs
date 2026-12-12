@@ -46,9 +46,22 @@ fn dir_size(path: &Path) -> u64 {
     total
 }
 
+/// 共享存档目录：`<game_dir>/saves`（隔离模式下版本看不到它，但可以复制过去）
+fn shared_saves_dir() -> PathBuf {
+    crate::core::paths::default_game_dir().join("saves")
+}
+
 /// 扫描存档
 pub fn scan(version_id: &str) -> Result<Vec<WorldInfo>, String> {
-    let dir = saves_dir(version_id)?;
+    scan_dir(&saves_dir(version_id)?)
+}
+
+/// 扫描共享目录的存档（隔离模式下用于「从共享目录导入」）
+pub fn scan_shared() -> Result<Vec<WorldInfo>, String> {
+    scan_dir(&shared_saves_dir())
+}
+
+fn scan_dir(dir: &Path) -> Result<Vec<WorldInfo>, String> {
     if !dir.exists() {
         return Ok(Vec::new());
     }
@@ -97,6 +110,57 @@ fn check_dir_name(dir_name: &str) -> Result<(), String> {
         return Err(format!("世界名不合法: {dir_name}"));
     }
     Ok(())
+}
+
+/// 递归复制世界目录（不覆盖已有目标）
+fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
+/// 跨版本复制世界：source 为空串表示共享目录，target 为空串表示共享目录。
+/// 同名世界自动追加后缀，不覆盖已有存档。
+pub fn copy(source_version_id: &str, dir_name: &str, target_version_id: &str) -> Result<String, String> {
+    check_dir_name(dir_name)?;
+    if source_version_id == target_version_id {
+        return Err("源和目标相同，不需要复制".into());
+    }
+    let src_saves = if source_version_id.is_empty() {
+        shared_saves_dir()
+    } else {
+        saves_dir(source_version_id)?
+    };
+    let dst_saves = if target_version_id.is_empty() {
+        shared_saves_dir()
+    } else {
+        saves_dir(target_version_id)?
+    };
+    let src = src_saves.join(dir_name);
+    if !src.is_dir() {
+        return Err(format!("世界不存在: {dir_name}"));
+    }
+    if !src.join("level.dat").exists() {
+        return Err(format!("不是有效的世界: {dir_name}"));
+    }
+    std::fs::create_dir_all(&dst_saves).map_err(|e| format!("创建目标存档目录失败: {e}"))?;
+    let mut target = dst_saves.join(dir_name);
+    let mut n = 1;
+    while target.exists() {
+        target = dst_saves.join(format!("{dir_name}-{n}"));
+        n += 1;
+    }
+    copy_tree(&src, &target).map_err(|e| format!("复制世界失败: {e}"))?;
+    Ok(target.display().to_string())
 }
 
 /// 备份世界：打包成 `<working_dir>/backups/<name>-<时间戳>.zip`
@@ -191,6 +255,25 @@ mod tests {
     fn accepts_normal_world_name() {
         assert!(check_dir_name("新的世界").is_ok());
         assert!(check_dir_name("World 1").is_ok());
+    }
+
+    #[test]
+    fn copy_tree_copies_nested_world_files() {
+        let base = std::env::temp_dir().join(format!("mc-worlds-copy-{}", std::process::id()));
+        let src = base.join("src");
+        let dst = base.join("dst");
+        std::fs::create_dir_all(src.join("region")).unwrap();
+        std::fs::write(src.join("level.dat"), b"level").unwrap();
+        std::fs::write(src.join("region").join("r.0.0.mca"), b"region").unwrap();
+        copy_tree(&src, &dst).unwrap();
+        assert_eq!(std::fs::read(dst.join("level.dat")).unwrap(), b"level");
+        assert_eq!(std::fs::read(dst.join("region").join("r.0.0.mca")).unwrap(), b"region");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn copy_rejects_same_source_and_target() {
+        assert!(copy("a", "w", "a").is_err());
     }
 }
 
