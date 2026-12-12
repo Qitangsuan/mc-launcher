@@ -15,5 +15,6 @@ pub mod paths;
 pub mod prepare;
 pub mod quilt;
 pub mod resourcepacks;
+pub mod servers;
 pub mod version;
 pub mod worlds;

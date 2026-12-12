@@ -1,0 +1,198 @@
+<template>
+  <div class="set-wrap">
+    <nav class="set-nav">
+      <span class="set-nav-title">设置</span>
+      <a v-for="t in tabs" :key="t.value" class="set-nav-item" :class="{ on: settingsTab === t.value }" href="#" @click.prevent="settingsTab = t.value">{{ t.label }}</a>
+    </nav>
+
+    <div class="set-body">
+      <section v-if="settingsTab === 'account'" class="set-sec">
+        <h2>账号</h2>
+        <div class="card">
+          <div class="row">
+            <div class="row-main">
+              <span class="lbl">离线用户名</span>
+              <span class="desc">不登录也能玩，UUID 由用户名逐字节生成（与 Java nameUUIDFromBytes 一致）</span>
+            </div>
+            <div class="inline">
+              <input class="textinput" v-model="nameInput" placeholder="玩家名" />
+              <button class="ghost" @click="doLoginOffline">离线登录</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-main">
+              <span class="lbl">微软正版账号</span>
+              <span class="desc">代码已完成（Device Code → Xbox Live → XSTS → Minecraft Token），需自备 Azure client_id；个人账号注册应用受限</span>
+            </div>
+            <button class="ghost" disabled>暂不可用</button>
+          </div>
+        </div>
+        <p class="set-note">账号保存在 %APPDATA%\mc-launcher\accounts.json，不上传任何服务器。</p>
+      </section>
+
+      <section v-if="settingsTab === 'account'" class="set-sec">
+        <h2>皮肤</h2>
+        <div class="skin-panel">
+          <div class="skin-avatar">
+            <svg width="64" height="64" viewBox="0 0 8 8" shape-rendering="crispEdges"><rect width="8" height="8" fill="#7a5130" /><rect y="0" width="8" height="2" fill="#3b2a1a" /><rect x="1" y="3" width="2" height="1" fill="#fff" /><rect x="5" y="3" width="2" height="1" fill="#fff" /><rect x="1" y="4" width="2" height="1" fill="#3b6ea5" /><rect x="5" y="4" width="2" height="1" fill="#3b6ea5" /><rect x="3" y="6" width="2" height="1" fill="#5c3d22" /></svg>
+          </div>
+          <div class="skin-body">
+            <span class="skin-title">{{ account?.username ?? "Player" }} 的皮肤</span>
+            <span class="skin-desc">离线账号没有 Mojang 官方皮肤。换皮肤要走皮肤站（LittleSkin、Blessing Skin 之类）配合 authlib-injector（项目已支持），或者安装 CustomSkinLoader 模组用本地皮肤文件。</span>
+            <div class="skin-actions">
+              <button class="ghost" disabled>更换皮肤</button>
+              <button class="ghost" disabled>皮肤站设置</button>
+            </div>
+          </div>
+        </div>
+        <p class="set-note">这一步还没接后端，按钮先禁用。</p>
+      </section>
+
+      <section v-if="settingsTab === 'dir'" class="set-sec">
+        <h2>游戏目录</h2>
+        <div class="card">
+          <div class="row">
+            <div class="row-main">
+              <span class="lbl">游戏目录</span>
+              <span class="desc">版本、存档、模组都放在这里；换目录不会移动已有文件</span>
+            </div>
+            <div class="btnrow">
+              <span class="path">{{ gameDir || "%APPDATA%\\.minecraft" }}</span>
+              <button class="ghost" disabled>更换</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-main">
+              <span class="lbl">打开 mods 文件夹</span>
+              <span class="desc">当前选中版本的模组目录</span>
+            </div>
+            <button class="ghost" @click="openModsDir">打开</button>
+          </div>
+          <div class="row">
+            <div class="row-main">
+              <span class="lbl">打开存档文件夹</span>
+              <span class="desc">saves 目录，所有版本共用或按版本隔离</span>
+            </div>
+            <button class="ghost" @click="openSavesDir">打开</button>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="settingsTab === 'launch'" class="set-sec">
+        <h2>启动设置</h2>
+        <div class="card">
+          <div class="row">
+            <div class="row-main">
+              <span class="lbl">版本隔离</span>
+              <span class="desc">开启后 mods、存档、配置各版本独立（HMCL 默认行为）；关闭则共用根目录</span>
+            </div>
+            <label class="sw"><input type="checkbox" v-model="config.isolateVersions" /><span></span></label>
+          </div>
+          <div class="row">
+            <div class="row-main">
+              <span class="lbl">内存</span>
+              <span class="desc">留空使用 Java 默认值</span>
+            </div>
+            <div class="inline">
+              <input class="textinput small" type="number" v-model.number="config.minMemoryMb" placeholder="2048" /><span class="unit">最小 MB</span>
+              <input class="textinput small" type="number" v-model.number="config.maxMemoryMb" placeholder="4096" /><span class="unit">最大 MB</span>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-main">
+              <span class="lbl">JVM 参数</span>
+              <span class="desc">追加到启动命令，空格分隔</span>
+            </div>
+            <input class="textinput wide" v-model="config.jvmArgs" placeholder="-XX:+UseG1GC -XX:MaxGCPauseMillis=50" />
+          </div>
+          <div class="row">
+            <div class="row-main">
+              <span class="lbl">游戏参数</span>
+              <span class="desc">例如 --fullscreen</span>
+            </div>
+            <input class="textinput wide" v-model="config.gameArgs" placeholder="--fullscreen" />
+          </div>
+        </div>
+        <div class="save-row">
+          <span class="save-hint">{{ configDirty ? "有未保存的修改" : "设置已保存" }}</span>
+          <button class="launch save-btn" :disabled="!configDirty" @click="saveConfig">保存设置</button>
+        </div>
+      </section>
+
+      <section v-if="settingsTab === 'download'" class="set-sec">
+        <h2>下载</h2>
+        <div class="card">
+          <div class="row">
+            <div class="row-main">
+              <span class="lbl">下载源</span>
+              <span class="desc">镜像更快，官方最稳</span>
+            </div>
+            <div class="seg">
+              <button :class="{ on: config.downloadSource === 'mirror' }" @click="config.downloadSource = 'mirror'">镜像</button>
+              <button :class="{ on: config.downloadSource === 'official' }" @click="config.downloadSource = 'official'">官方</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-main">
+              <span class="lbl">下载后自动校验</span>
+              <span class="desc">SHA1 校验失败会重试 3 次（500ms / 1s / 2s 退避）</span>
+            </div>
+            <label class="sw"><input type="checkbox" checked disabled /><span></span></label>
+          </div>
+        </div>
+        <p class="set-note">本轮重构保留了后端已有的镜像 / 官方切换；并发数设置等下一轮接。</p>
+      </section>
+
+      <section v-if="settingsTab === 'about'" class="set-sec">
+        <h2>关于</h2>
+        <div class="card">
+          <div class="row">
+            <div class="about-line"><b>MC Launcher</b><span>0.2.0</span></div>
+            <button class="ghost" disabled>检查更新</button>
+          </div>
+          <div class="row">
+            <div class="row-main">
+              <span class="lbl">启动链路</span>
+              <span class="desc">Rust 自研：版本 JSON 解析、inheritsFrom 合并、rules 过滤、SHA1 并发下载、natives 解压、参数拼接</span>
+            </div>
+            <span class="about-line"><span>MIT 许可</span></span>
+          </div>
+          <div class="row">
+            <div class="row-main">
+              <span class="lbl">回到启动页</span>
+              <span class="desc">查看当前版本并启动游戏</span>
+            </div>
+            <a class="ghost" href="#" @click.prevent="go('home')">启动页</a>
+          </div>
+        </div>
+        <p class="set-note">日志在 %APPDATA%\mc-launcher\launcher-latest.log，游戏日志同目录。</p>
+      </section>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { settingsTab, config, configDirty, account, nameInput, gameDir, doLoginOffline, saveConfig, openModsDir, openSavesDir, go } from "../launcher";
+
+const tabs: { label: string; value: typeof settingsTab.value }[] = [
+  { label: "账号", value: "account" },
+  { label: "游戏目录", value: "dir" },
+  { label: "启动设置", value: "launch" },
+  { label: "下载", value: "download" },
+  { label: "关于", value: "about" },
+];
+</script>
+
+<style scoped>
+.set-wrap { flex: 1; display: flex; min-height: 0; }
+.skin-panel { display: flex; gap: 18px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-14); padding: 18px; align-items: center; }
+.skin-avatar { width: 72px; height: 72px; flex: none; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); display: grid; place-items: center; overflow: hidden; }
+.skin-body { flex: 1; min-width: 0; }
+.skin-title { display: block; font-size: var(--fs-13); font-weight: 600; }
+.skin-desc { display: block; font-size: var(--fs-11); color: var(--muted); margin-top: 4px; line-height: 1.6; max-width: 64ch; }
+.skin-actions { display: flex; gap: 8px; margin-top: 12px; }
+.save-row { display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin-top: 16px; }
+.save-hint { font-size: var(--fs-12); color: var(--muted); }
+.save-btn { height: 42px; padding: 0 26px; font-size: var(--fs-13); border: 0; cursor: pointer; }
+.save-btn:disabled { opacity: .55; cursor: default; }
+</style>

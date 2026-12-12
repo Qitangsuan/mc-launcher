@@ -33,6 +33,12 @@ pub struct ModInfo {
     /// 元数据来源："fabric" / "quilt" / "forge" / "neoforge" / "legacy"；
     /// None = jar 里没找到任何可识别的元数据
     pub loader: Option<String>,
+    /// jar 里写的介绍（可能为空）
+    pub description: String,
+    /// 作者列表（可能为空）
+    pub authors: Vec<String>,
+    /// 声明的依赖 modId（已剔除 minecraft / fabricloader / java 等运行时依赖）
+    pub depends: Vec<String>,
 }
 
 /// 模组文件名会参与路径拼接，必须先过这关。
@@ -115,6 +121,9 @@ fn mod_info_for(path: &Path) -> ModInfo {
         enabled,
         size_bytes,
         loader: meta.loader.map(String::from),
+        description: meta.description.unwrap_or_default(),
+        authors: meta.authors,
+        depends: meta.depends,
         file_name,
     }
 }
@@ -179,6 +188,9 @@ struct JarMeta {
     name: Option<String>,
     version: Option<String>,
     loader: Option<&'static str>,
+    description: Option<String>,
+    authors: Vec<String>,
+    depends: Vec<String>,
 }
 
 /// 依次尝试各种元数据格式，全失败就返回空（调用方退化成文件名）。
@@ -251,11 +263,43 @@ fn json_meta(v: &serde_json::Value, loader: &'static str) -> JarMeta {
             .filter(|s| !s.is_empty())
             .map(String::from)
     };
+    // fabric.mod.json 的 authors：["名字"] 或 [{"name":"名字"}]
+    let mut authors = Vec::new();
+    if let Some(arr) = v.get("authors").and_then(|a| a.as_array()) {
+        for a in arr {
+            if let Some(name) = a.as_str() {
+                authors.push(name.to_string());
+            } else if let Some(name) = a.get("name").and_then(|x| x.as_str()) {
+                authors.push(name.to_string());
+            }
+        }
+    }
+    // depends：只留模组依赖，运行时依赖不展示
+    const RUNTIME: &[&str] = &[
+        "minecraft",
+        "fabricloader",
+        "fabric",
+        "java",
+        "quilt_loader",
+        "quilt-standard-libraries",
+    ];
+    let mut depends = Vec::new();
+    if let Some(obj) = v.get("depends").and_then(|d| d.as_object()) {
+        for key in obj.keys() {
+            if !RUNTIME.contains(&key.as_str()) {
+                depends.push(key.clone());
+            }
+        }
+    }
+    depends.sort();
     JarMeta {
         mod_id: get("id"),
         name: get("name"),
         version: get("version"),
         loader: Some(loader),
+        description: get("description"),
+        authors,
+        depends,
     }
 }
 
@@ -284,7 +328,7 @@ fn extract_toml_mod(text: &str) -> JarMeta {
             continue;
         };
         let key = key.trim();
-        if !matches!(key, "modId" | "displayName" | "version") {
+        if !matches!(key, "modId" | "displayName" | "version" | "description") {
             continue;
         }
         let raw = raw.trim();
@@ -317,6 +361,7 @@ fn extract_toml_mod(text: &str) -> JarMeta {
             "modId" => out.mod_id = Some(value),
             "displayName" => out.name = Some(value),
             "version" => out.version = Some(value),
+            "description" => out.description = Some(value),
             _ => {}
         }
     }
@@ -356,11 +401,24 @@ fn extract_mcmod_info(text: &str) -> Option<JarMeta> {
             .filter(|s| !s.is_empty())
             .map(String::from)
     };
+    let mut authors = Vec::new();
+    if let Some(arr) = first.get("authorList").and_then(|x| x.as_array()) {
+        for a in arr {
+            if let Some(name) = a.as_str() {
+                authors.push(name.to_string());
+            }
+        }
+    } else if let Some(name) = first.get("authorList").and_then(|x| x.as_str()) {
+        authors.push(name.to_string());
+    }
     let meta = JarMeta {
         mod_id: get("modid"),
         name: get("name"),
         version: get("version"),
         loader: Some("legacy"),
+        description: get("description"),
+        authors,
+        depends: Vec::new(),
     };
     if meta.mod_id.is_some() {
         Some(meta)
@@ -718,7 +776,7 @@ mod tests {
             &jar,
             &[(
                 "fabric.mod.json",
-                r#"{"schemaVersion":1,"id":"sodium","name":"Sodium","version":"0.5.8"}"#,
+                r#"{"schemaVersion":1,"id":"sodium","name":"Sodium","version":"0.5.8","description":"渲染优化，帧率提升 40%","authors":["CaffeineMC",{"name":"jellysquid3"}],"depends":{"minecraft":">=1.20","fabricloader":">=0.14","fabric-api":"*"}}"#,
             )],
         );
         let meta = parse_jar_meta(&jar);
@@ -726,6 +784,9 @@ mod tests {
         assert_eq!(meta.name.as_deref(), Some("Sodium"));
         assert_eq!(meta.version.as_deref(), Some("0.5.8"));
         assert_eq!(meta.loader, Some("fabric"));
+        assert_eq!(meta.description.as_deref(), Some("渲染优化，帧率提升 40%"));
+        assert_eq!(meta.authors, vec!["CaffeineMC".to_string(), "jellysquid3".to_string()]);
+        assert_eq!(meta.depends, vec!["fabric-api".to_string()]);
 
         // 坏 jar / 非模组 jar：不报错，退化成文件名
         let bad = dir.join("broken.jar");

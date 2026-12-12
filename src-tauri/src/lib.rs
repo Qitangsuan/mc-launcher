@@ -43,6 +43,9 @@ pub fn run() {
             commands::content::delete_world,
             commands::content::open_saves_dir,
             commands::content::import_world,
+            commands::servers::list_servers,
+            commands::servers::add_server,
+            commands::servers::remove_server,
             commands::mods::scan_mods,
             commands::mods::set_mod_enabled,
             commands::mods::delete_mod,
@@ -56,7 +59,13 @@ pub fn run() {
     match app {
         Ok(app) => {
             crate::boot_log("lib::run: build ok, entering run");
-            app.run(|_app, _event| {});
+            app.run(|_app, event| {
+                match event {
+                    tauri::RunEvent::Ready => crate::boot_log("lib::run: app ready"),
+                    tauri::RunEvent::Exit => crate::boot_log("lib::run: app exit event"),
+                    _ => {}
+                }
+            });
             crate::boot_log("lib::run: run returned");
         }
         Err(e) => {
