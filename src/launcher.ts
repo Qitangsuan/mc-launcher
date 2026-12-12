@@ -40,7 +40,7 @@ export interface ModrinthHit { projectId: string; title: string; description: st
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 /* ── 页面路由（不引 vue-router） ── */
-export type PageKey = "home" | "library" | "install" | "mods" | "settings";
+export type PageKey = "home" | "library" | "resourcepacks" | "install" | "mods" | "settings";
 export type SettingsTab = "account" | "dir" | "launch" | "download" | "about";
 export const page = ref<PageKey>("home");
 export const settingsTab = ref<SettingsTab>("account");
@@ -898,6 +898,31 @@ export async function openResourcePacksDir() {
     pushLog("已打开资源包目录：" + dir);
   } catch (e) {
     pushLog("打开目录失败: " + String(e));
+  }
+}
+
+/** 选 ZIP 并导入到当前版本；同名拒绝，不覆盖已有文件 */
+export async function importResourcePack() {
+  if (!isTauri || !selectedId.value) return;
+  try {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const picked = await open({
+      multiple: false,
+      title: "选择资源包 ZIP",
+      filters: [{ name: "资源包", extensions: ["zip"] }],
+    });
+    if (!picked || Array.isArray(picked)) {
+      pushLog("导入资源包：未选择文件");
+      return;
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    const path = await invoke<string>("import_resourcepack", { versionId: selectedId.value, sourcePath: picked });
+    pushLog("已导入资源包：" + path);
+    showToast("导入完成");
+    await loadResourcePacks(versionBatch.value);
+  } catch (e) {
+    pushLog("导入资源包失败: " + String(e));
+    showToast("导入失败，看日志");
   }
 }
 
