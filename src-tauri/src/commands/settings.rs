@@ -9,6 +9,7 @@ pub fn get_config() -> LauncherConfig {
 
 #[tauri::command]
 pub fn set_config(mut config: LauncherConfig) -> Result<(), String> {
+    crate::core::migration_task::ensure_not_running()?;
     // 游戏目录是运行上下文，只能通过 switch_game_dir 修改；
     // 普通设置保存（即使前端持有旧配置对象）也不能把目录写回旧值。
     config.game_dir = config::load().game_dir;

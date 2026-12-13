@@ -123,12 +123,20 @@ pub fn inspect_game_dir(path: Option<String>) -> Result<GameDirInfo, String> {
 /// 正式切换目录：忙碌检查 → 重新预检 → 原子保存 → 递增代次。
 #[tauri::command]
 pub async fn switch_game_dir(path: Option<String>) -> Result<GameDirInfo, String> {
+    crate::core::migration_task::ensure_not_running()?;
     if crate::core::download::has_active_install() {
         return Err("有下载或安装任务正在进行，先等待完成或取消再切换目录".into());
     }
     if crate::commands::version::game_running() {
         return Err("游戏正在运行，先停止游戏再切换目录".into());
     }
+    switch_inner(path)
+}
+
+/// 切换事务本体：预检 + 原子保存 + 代次递增。
+///
+/// 迁移任务发布完副本后直接调这里，不能走命令层——那样会撞上自己的迁移独占检查。
+pub(crate) fn switch_inner(path: Option<String>) -> Result<GameDirInfo, String> {
     let (dir, is_default) = resolve_target(path)?;
     let current_dir = paths::game_dir();
     if normalized(&current_dir) == normalized(&dir) {
