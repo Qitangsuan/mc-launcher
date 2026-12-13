@@ -38,14 +38,24 @@
           </div>
           <div class="skin-body">
             <span class="skin-title">{{ account?.username ?? "Player" }} 的皮肤</span>
-            <span class="skin-desc">离线账号没有 Mojang 官方皮肤。换皮肤要走皮肤站（LittleSkin、Blessing Skin 之类）配合 authlib-injector（项目已支持），或者安装 CustomSkinLoader 模组用本地皮肤文件。</span>
-            <div class="skin-actions">
-              <button class="ghost" disabled>更换皮肤</button>
-              <button class="ghost" disabled>皮肤站设置</button>
+            <span class="skin-desc">离线账号没有 Mojang 官方皮肤。填皮肤站地址后，启动游戏时会自动注入 authlib-injector，把认证转到皮肤站；在皮肤站网页上传皮肤即可在游戏里看到。</span>
+            <div class="skin-form">
+              <input
+                class="textinput"
+                v-model="skinServer"
+                placeholder="https://littleskin.cn/api/yggdrasil"
+                spellcheck="false"
+                @keyup.enter="saveSkinServer"
+              />
+              <button class="ghost" :disabled="skinSaving || skinServer.trim() === config.authlibServer.trim()" @click="saveSkinServer">
+                {{ skinSaving ? "保存中…" : "保存" }}
+              </button>
+              <button class="ghost" @click="openSkinSite">去皮肤站</button>
             </div>
+            <div class="skin-state">当前：{{ config.authlibServer ? "已启用 · " + config.authlibServer : "未启用" }}</div>
+            <div class="skin-note">保存后下次启动游戏生效；清空地址并保存即关闭。认证会交给该皮肤站，不再连 Mojang。</div>
           </div>
         </div>
-        <p class="set-note">这一步还没接后端，按钮先禁用。</p>
       </section>
 
       <section v-if="settingsTab === 'dir'" class="set-sec">
@@ -289,14 +299,14 @@
 <script setup lang="ts">
 import {
   settingsTab, config, configDirty, account, nameInput, gameDir, gameDirIsDefault,
-  doLoginOffline, saveConfig, openModsDir, openSavesDir, go, showToast,
+  doLoginOffline, saveConfig, openModsDir, openSavesDir, go, showToast, pushLog,
   inspectGameDir, switchGameDir, openGameDir, humanSize,
   migrationTask, migrationPlan, migrationSelection, migrationAutoSwitch, migrationBusy,
   migrationShowPlan, migrationDiscardConfirm, migrationPhaseText,
   pickMigrationTarget, startMigration, cancelMigration, resumeMigration, applyMigration, discardMigration,
 } from "../launcher";
 
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 
 const migrationRunning = computed(
   () => !!migrationTask.value && (migrationTask.value.phase === "copying" || migrationTask.value.phase === "verifying"),
@@ -326,6 +336,50 @@ function migSelectedBytes() {
 }
 
 const switchingDir = ref(false);
+const skinServer = ref(config.value.authlibServer);
+const skinSaving = ref(false);
+
+watch(
+  () => config.value.authlibServer,
+  (value) => {
+    if (!skinSaving.value) skinServer.value = value;
+  },
+  { immediate: true },
+);
+
+async function saveSkinServer() {
+  const value = skinServer.value.trim();
+  if (value && !/^https?:\/\//i.test(value)) {
+    showToast("地址要以 http:// 或 https:// 开头");
+    return;
+  }
+  skinSaving.value = true;
+  try {
+    config.value.authlibServer = value;
+    await saveConfig();
+    showToast(value ? "皮肤站已启用，下次启动生效" : "已关闭皮肤站");
+  } finally {
+    skinSaving.value = false;
+  }
+}
+
+async function openSkinSite() {
+  let url = "https://littleskin.cn";
+  const configured = skinServer.value.trim();
+  if (configured) {
+    try {
+      url = new URL(configured).origin;
+    } catch {
+      // 地址还不完整时退回默认皮肤站首页
+    }
+  }
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("open_url", { url });
+  } catch (e) {
+    pushLog("打开皮肤站失败: " + String(e));
+  }
+}
 
 async function changeDir() {
   const { open, ask } = await import("@tauri-apps/plugin-dialog");
@@ -391,7 +445,10 @@ const tabs: { label: string; value: typeof settingsTab.value }[] = [
 .skin-body { flex: 1; min-width: 0; }
 .skin-title { display: block; font-size: var(--fs-13); font-weight: 600; }
 .skin-desc { display: block; font-size: var(--fs-11); color: var(--muted); margin-top: 4px; line-height: 1.6; max-width: 64ch; }
-.skin-actions { display: flex; gap: 8px; margin-top: 12px; }
+.skin-form { display: flex; gap: 8px; margin-top: 12px; align-items: center; }
+.skin-form .textinput { flex: 1; min-width: 0; }
+.skin-state { display: block; font-size: var(--fs-11); color: var(--muted); margin-top: 10px; word-break: break-all; }
+.skin-note { display: block; font-size: var(--fs-11); color: var(--muted); margin-top: 4px; line-height: 1.6; }
 .save-row { display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin-top: 16px; }
 .save-hint { font-size: var(--fs-12); color: var(--muted); }
 .save-btn { height: 42px; padding: 0 26px; font-size: var(--fs-13); border: 0; cursor: pointer; }
