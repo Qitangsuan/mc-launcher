@@ -6,7 +6,7 @@ import { ref, computed } from "vue";
 export interface VersionInfo { id: string; gameVersion: string; loader: string; javaMajor: number | null; }
 export interface RemoteVersion { id: string; type: string; releaseTime: string; }
 export interface DownloadProgress { stage: string; done: number; total: number; }
-export interface Account { username: string; uuid: string; accessToken: string; userType: string; kind: string; }
+export interface Account { username: string; uuid: string; accessToken: string; userType: string; kind: string; authServer?: string; }
 export interface AccountStore { accounts: Account[]; current: number; }
 export interface LoaderVersions { latest: string | null; recommended: string | null; all: string[]; }
 export interface LauncherConfig {
@@ -351,6 +351,38 @@ export async function loadAccounts() {
     accountStore.value = await invoke<AccountStore>("get_accounts");
   } catch (e) {
     pushLog("读取账号失败: " + String(e));
+  }
+}
+
+/// 粘贴来的地址可能协议/主机大写，规范化成小写（路径保持原样，皮肤站的路径区分大小写）
+export function normalizeAuthlibServer(raw: string): string {
+  const value = raw.trim();
+  try {
+    const url = new URL(value);
+    return url.origin + url.pathname.replace(/\/+$/, "");
+  } catch {
+    return value;
+  }
+}
+
+export async function loginAuthlib(
+  server: string,
+  username: string,
+  password: string,
+): Promise<{ ok: boolean; message: string }> {
+  if (!isTauri) return { ok: false, message: "只能在桌面应用里登录皮肤站" };
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const normalized = normalizeAuthlibServer(server);
+    const acc = await invoke<Account>("login_authlib", { server: normalized, username, password });
+    await loadAccounts();
+    await loadConfig();
+    pushLog("皮肤站登录成功：" + acc.username);
+    return { ok: true, message: "已登录：" + acc.username };
+  } catch (e) {
+    const message = String(e).replace(/^Error:\s*/, "");
+    pushLog("皮肤站登录失败: " + message);
+    return { ok: false, message };
   }
 }
 

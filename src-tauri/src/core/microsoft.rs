@@ -307,6 +307,7 @@ pub async fn complete_login(
         user_type: "msa".into(),
         kind: "microsoft".into(),
         refresh_token: Some(tokens.refresh_token),
+        auth_server: String::new(),
     })
 }
 
@@ -360,6 +361,7 @@ pub async fn refresh_microsoft_token(
         user_type: "msa".into(),
         kind: "microsoft".into(),
         refresh_token: Some(new_refresh),
+        auth_server: String::new(),
     })
 }
 

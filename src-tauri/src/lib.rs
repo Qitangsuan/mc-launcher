@@ -24,6 +24,7 @@ pub fn run() {
             commands::auth::switch_account,
             commands::auth::remove_account,
             commands::auth::login_offline,
+            commands::auth::login_authlib,
             commands::auth::logout,
             commands::auth::open_mods_dir,
             commands::auth::get_client_id,
