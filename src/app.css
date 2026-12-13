@@ -57,6 +57,7 @@ button{font-family:inherit}
 .ver-picker summary{list-style:none;display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.05);color:var(--text);font-size:var(--fs-13);cursor:pointer}
 .ver-picker summary::-webkit-details-marker{display:none}
 .ver-picker summary svg{width:13px;height:13px;stroke:var(--muted);stroke-width:2;fill:none}
+.ver-loader{font-size:10px;font-weight:500;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 4px;line-height:1.5}
 .ver-menu{position:absolute;top:36px;left:0;width:232px;background:#171b20;border:1px solid #2c333c;border-radius:var(--r-12);padding:6px;box-shadow:0 18px 40px rgba(0,0,0,.45);z-index:20}
 .ver-item{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:8px 10px;border:0;background:transparent;color:var(--text);border-radius:8px;font-size:var(--fs-12);cursor:pointer;text-align:left}
 .ver-item:hover{background:#232a32}
