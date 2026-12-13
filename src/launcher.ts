@@ -231,6 +231,10 @@ export const enabledModCount = computed(() => mods.value.filter((m) => m.enabled
 
 /* ── 工具 ── */
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+export function toggleLogs() {
+  showLogs.value = !showLogs.value;
+}
+
 export function showToast(msg: string) {
   toast.value = msg;
   if (toastTimer) clearTimeout(toastTimer);
