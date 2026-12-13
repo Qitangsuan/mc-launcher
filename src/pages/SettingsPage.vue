@@ -105,6 +105,7 @@
             <div class="mig-bar"><i :style="{ width: migrationTask.percent + '%' }"></i></div>
             <div class="mig-meta"><span class="path">{{ migrationTask.sourceDir }}</span><span>→</span><span class="path">{{ migrationTask.targetDir }}</span></div>
             <div v-if="migrationTask.current" class="mig-current">{{ migrationTask.current }}</div>
+            <div v-if="migrationTask.phase === 'cancelled'" class="mig-message">{{ migrationTask.message }}</div>
             <div v-if="migrationTask.error" class="mig-error">{{ migrationTask.error }}</div>
             <div class="mig-actions">
               <button v-if="migrationRunning" class="ghost danger" @click="cancelMigration">停止（保留进度）</button>
@@ -412,6 +413,7 @@ const tabs: { label: string; value: typeof settingsTab.value }[] = [
 .mig-meta { display: flex; gap: 8px; font-size: var(--fs-11); color: var(--muted); }
 .mig-meta .path { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mig-current { margin-top: 6px; font-size: var(--fs-11); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mig-message { margin-top: 8px; font-size: var(--fs-12); color: var(--muted); }
 .mig-error { margin-top: 8px; font-size: var(--fs-12); color: var(--danger); word-break: break-all; }
 .mig-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 .mig-actions .danger { color: var(--danger); }

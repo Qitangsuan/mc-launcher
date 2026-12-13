@@ -252,9 +252,23 @@ pub fn status() -> Option<TaskStatus> {
     if let Some(handle) = active() {
         return Some(handle.snapshot());
     }
-    load_latest().map(|task| TaskStatus {
+    load_latest().map(|task| {
+        // 磁盘上记录的任务停在复制/校验阶段，说明上次是异常退出（强关、崩溃）：
+        // 内存里已经没有工作线程了，不能继续显示「复制中」，要提示可恢复。
+        let interrupted = matches!(task.phase, Phase::Copying | Phase::Verifying);
+        let phase = if interrupted {
+            Phase::Cancelled
+        } else {
+            task.phase
+        };
+        let message = if interrupted {
+            "上次迁移未完成，可继续或清理".to_string()
+        } else {
+            task.message.clone()
+        };
+        TaskStatus {
         id: task.id,
-        phase: task.phase,
+        phase,
         source_dir: task.source_dir,
         target_dir: task.target_dir,
         staging_dir: task.staging_dir,
@@ -268,13 +282,14 @@ pub fn status() -> Option<TaskStatus> {
             ((task.done_bytes as u128 * 100) / task.total_bytes as u128).min(100) as u32
         },
         current: String::new(),
-        message: task.message,
+        message,
         error: None,
         can_resume: matches!(
-            task.phase,
+            phase,
             Phase::Copying | Phase::Verifying | Phase::Cancelled | Phase::Failed
         ),
         auto_switch: task.auto_switch,
+        }
     })
 }
 
