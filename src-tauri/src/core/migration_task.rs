@@ -190,8 +190,12 @@ pub fn start(
         }
     }
 
-    let source_str = migration::comparable(&source).display().to_string();
-    let target_str = migration::comparable(&target_path).display().to_string();
+    let source_str = migration::strip_verbatim(migration::comparable(&source))
+        .display()
+        .to_string();
+    let target_str = migration::strip_verbatim(migration::comparable(&target_path))
+        .display()
+        .to_string();
     if migration::is_within(&target_str, &source_str)
         || migration::is_within(&source_str, &target_str)
     {
@@ -298,7 +302,9 @@ pub fn resume(app: AppHandle) -> Result<TaskStatus, String> {
     }
 
     let source = paths::game_dir();
-    let source_str = migration::comparable(&source).display().to_string();
+    let source_str = migration::strip_verbatim(migration::comparable(&source))
+        .display()
+        .to_string();
     if source_str != task.source_dir {
         return Err("当前游戏目录与任务记录不一致，请重新开始迁移".into());
     }
