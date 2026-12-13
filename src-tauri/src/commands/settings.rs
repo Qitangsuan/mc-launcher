@@ -35,7 +35,7 @@ pub fn set_config(mut config: LauncherConfig) -> Result<(), String> {
 #[tauri::command]
 pub fn version_working_dir(version_id: String) -> Result<String, String> {
     crate::core::paths::validate_id(&version_id)?;
-    let game_dir = crate::core::paths::default_game_dir();
+    let game_dir = crate::core::paths::game_dir();
     let cfg = config::load();
     let dir = crate::core::paths::working_dir(&game_dir, &version_id, cfg.isolate_versions);
     Ok(dir.display().to_string())

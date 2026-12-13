@@ -87,7 +87,7 @@ pub fn open_url(url: String) -> Result<(), String> {
 /// 打开 mods 目录（不存在就建一个）
 #[tauri::command]
 pub fn open_mods_dir() -> Result<String, String> {
-    let mods = crate::core::paths::default_game_dir().join("mods");
+    let mods = crate::core::paths::game_dir().join("mods");
     std::fs::create_dir_all(&mods).map_err(|e| format!("创建 mods 目录失败: {e}"))?;
 
     #[cfg(windows)]

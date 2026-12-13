@@ -14,6 +14,14 @@ use tauri::{AppHandle, Emitter};
 /// 停止时用 `taskkill /T` 连子进程一起收。
 static RUNNING_PID: Mutex<Option<u32>> = Mutex::new(None);
 
+/// 后端记录的游戏进程是否仍在运行（目录切换前互斥检查用）。
+pub(crate) fn game_running() -> bool {
+    RUNNING_PID
+        .lock()
+        .map(|p| p.is_some())
+        .unwrap_or(false)
+}
+
 use crate::core::args;
 use crate::core::download::{DownloadSummary, DownloadTask, Downloader};
 use crate::core::forge;
@@ -49,15 +57,20 @@ fn emit_progress(app: &AppHandle, stage: &str, done: usize, total: usize) {
 #[serde(rename_all = "camelCase")]
 pub struct ScanResult {
     pub game_dir: String,
+    pub is_default: bool,
+    pub directory_revision: u64,
     pub versions: Vec<manifest::VersionInfo>,
 }
 
 #[tauri::command]
 pub async fn scan_versions() -> Result<ScanResult, String> {
-    let dir = paths::default_game_dir();
+    let dir = paths::game_dir();
     let versions = manifest::scan_installed(&dir);
+    let is_default = crate::core::config::load().game_dir.trim().is_empty();
     Ok(ScanResult {
         game_dir: dir.display().to_string(),
+        is_default,
+        directory_revision: crate::commands::game_dir::revision(),
         versions,
     })
 }
@@ -270,7 +283,7 @@ pub async fn install_version(app: AppHandle, version_id: String) -> Result<usize
 }
 
 async fn install_files(app: &AppHandle, version_id: &str) -> Result<usize, String> {
-    let game_dir = paths::default_game_dir();
+    let game_dir = paths::game_dir();
     let version_dir = game_dir.join("versions").join(version_id);
     tokio::fs::create_dir_all(&version_dir)
         .await
@@ -343,7 +356,7 @@ async fn install_files(app: &AppHandle, version_id: &str) -> Result<usize, Strin
 #[tauri::command]
 pub async fn install_fabric(app: AppHandle, game_version: String) -> Result<String, String> {
     paths::validate_id(&game_version)?;
-    let game_dir = paths::default_game_dir();
+    let game_dir = paths::game_dir();
 
     emit_progress(&app, "获取 Fabric 版本", 0, 1);
     let loaders = crate::core::fabric::list_loaders(&game_version).await?;
@@ -365,7 +378,7 @@ pub async fn install_fabric(app: AppHandle, game_version: String) -> Result<Stri
 #[tauri::command]
 pub async fn install_quilt(app: AppHandle, game_version: String) -> Result<String, String> {
     paths::validate_id(&game_version)?;
-    let game_dir = paths::default_game_dir();
+    let game_dir = paths::game_dir();
 
     emit_progress(&app, "获取 Quilt 版本", 0, 1);
     let loaders = crate::core::quilt::list_loaders(&game_version).await?;
@@ -415,7 +428,7 @@ pub async fn install_forge(
 ) -> Result<String, String> {
     paths::validate_id(&game_version)?;
     paths::validate_id(&loader_version)?;
-    let game_dir = paths::default_game_dir();
+    let game_dir = paths::game_dir();
     forge::install(&app, &game_dir, &game_version, &loader_version, neoforge).await
 }
 
@@ -426,7 +439,7 @@ pub async fn launch_game(
     server: Option<String>,
 ) -> Result<LaunchReport, String> {
     paths::validate_id(&version_id)?;
-    let game_dir = paths::default_game_dir();
+    let game_dir = paths::game_dir();
     let version = version::load_resolved(&game_dir, &version_id)?;
     let (lib_summary, asset_summary, game_assets_dir) =
         ensure_files(&app, &game_dir, &version_id, &version).await?;
@@ -785,7 +798,7 @@ pub fn delete_version(app: AppHandle, version_id: String) -> Result<(), String> 
         return Err("有游戏正在运行，先停止再删除版本".into());
     }
 
-    let game_dir = paths::default_game_dir();
+    let game_dir = paths::game_dir();
     let dir = game_dir.join("versions").join(&version_id);
     if !dir.exists() {
         return Err(format!("版本 {version_id} 不存在"));

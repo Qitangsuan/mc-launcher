@@ -120,7 +120,8 @@ fn scan_all() -> Vec<JavaInfo> {
         collect_java_under(Path::new(base), &mut candidates, 0, 3);
     }
 
-    // 官方启动器装的运行时
+    // 官方启动器装的运行时。刻意仍查默认 %APPDATA%\.minecraft：
+    // 官方启动器的 runtime 不随本启动器自定义游戏目录移动。
     if let Some(appdata) = std::env::var_os("APPDATA") {
         let runtime = PathBuf::from(appdata).join(".minecraft").join("runtime");
         collect_java_under(&runtime, &mut candidates, 0, 5);

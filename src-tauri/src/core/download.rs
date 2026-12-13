@@ -42,6 +42,14 @@ pub(crate) async fn run_install<T>(
         .map_err(|_| "安装已取消".to_owned())?
 }
 
+/// 是否有安装任务正在进行（目录切换前互斥检查用）。
+pub(crate) fn has_active_install() -> bool {
+    INSTALLS
+        .lock()
+        .map(|m| !m.is_empty())
+        .unwrap_or(false)
+}
+
 pub(crate) fn cancel_install(version: &str) -> Result<(), String> {
     let handle = INSTALLS
         .lock()
