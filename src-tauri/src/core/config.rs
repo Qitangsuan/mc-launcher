@@ -53,6 +53,11 @@ pub struct LauncherConfig {
     /// 填了之后启动会注入 `-javaagent:authlib-injector.jar=<地址>`。
     #[serde(default)]
     pub authlib_server: String,
+
+    /// 自定义游戏根目录；空 = 使用默认 `%APPDATA%\\.minecraft`。
+    /// 只会通过 switch_game_dir 修改，set_config 不允许改这个字段。
+    #[serde(default)]
+    pub game_dir: String,
 }
 
 impl Default for LauncherConfig {
@@ -67,6 +72,7 @@ impl Default for LauncherConfig {
             download_source: default_source(),
             download_concurrency: default_concurrency(),
             authlib_server: String::new(),
+            game_dir: String::new(),
         }
     }
 }
@@ -76,17 +82,55 @@ fn path() -> std::path::PathBuf {
 }
 
 pub fn load() -> LauncherConfig {
-    std::fs::read_to_string(path())
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+    load_strict().unwrap_or_default()
+}
+
+/// 读配置：主文件损坏时回退到上一份备份；都不可用时返回错误。
+pub fn load_strict() -> Result<LauncherConfig, String> {
+    let primary = path();
+    match std::fs::read_to_string(&primary)
+        .map_err(|e| format!("读取配置失败: {e}"))
+        .and_then(|text| serde_json::from_str(&text).map_err(|e| format!("解析配置失败: {e}")))
+    {
+        Ok(c) => return Ok(c),
+        Err(err) => {
+            let backup = backup_path();
+            if let Ok(text) = std::fs::read_to_string(&backup) {
+                if let Ok(c) = serde_json::from_str(&text) {
+                    return Ok(c);
+                }
+            }
+            Err(err)
+        }
+    }
+}
+
+fn backup_path() -> std::path::PathBuf {
+    crate::core::paths::launcher_dir().join("config.json.bak")
+}
+
+fn tmp_path() -> std::path::PathBuf {
+    crate::core::paths::launcher_dir().join("config.json.tmp")
 }
 
 pub fn save(config: &LauncherConfig) -> Result<(), String> {
     let dir = crate::core::paths::launcher_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建配置目录失败: {e}"))?;
     let text = serde_json::to_string_pretty(config).map_err(|e| format!("序列化配置失败: {e}"))?;
-    std::fs::write(path(), text).map_err(|e| format!("写入配置失败: {e}"))
+    // 序列化结果必须还能解析，避免坏配置落盘
+    serde_json::from_str::<LauncherConfig>(&text).map_err(|e| format!("配置自检失败: {e}"))?;
+
+    let target = path();
+    let tmp = tmp_path();
+    std::fs::write(&tmp, &text).map_err(|e| format!("写入临时配置失败: {e}"))?;
+    // 保留上一份可用配置
+    if target.exists() {
+        let _ = std::fs::copy(&target, backup_path());
+    }
+    std::fs::rename(&tmp, &target).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("提交配置失败: {e}")
+    })
 }
 
 #[cfg(test)]
@@ -99,6 +143,7 @@ mod tests {
         assert!(c.isolate_versions, "版本隔离应默认开启");
         assert_eq!(c.download_source, "mirror");
         assert_eq!(c.download_concurrency, 8);
+        assert!(c.game_dir.is_empty());
         assert!(c.max_memory_mb.is_none());
     }
 

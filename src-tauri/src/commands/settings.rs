@@ -8,7 +8,10 @@ pub fn get_config() -> LauncherConfig {
 }
 
 #[tauri::command]
-pub fn set_config(config: LauncherConfig) -> Result<(), String> {
+pub fn set_config(mut config: LauncherConfig) -> Result<(), String> {
+    // 游戏目录是运行上下文，只能通过 switch_game_dir 修改；
+    // 普通设置保存（即使前端持有旧配置对象）也不能把目录写回旧值。
+    config.game_dir = config::load().game_dir;
     // 内存值做个下限保护：低于 512 MB 基本起不来，直接拒掉比让游戏 OOM 好
     if let Some(max) = config.max_memory_mb {
         if max < 512 {

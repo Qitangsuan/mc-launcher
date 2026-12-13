@@ -11,6 +11,18 @@ pub fn default_game_dir() -> PathBuf {
     }
 }
 
+/// 当前生效的游戏根目录：配置里有自定义目录就用它，否则用默认目录。
+/// 所有游戏数据路径（版本/安装/启动/模组/存档/资源包）都应从这里派生。
+pub fn game_dir() -> PathBuf {
+    let custom = crate::core::config::load().game_dir;
+    let trimmed = custom.trim();
+    if trimmed.is_empty() {
+        default_game_dir()
+    } else {
+        PathBuf::from(trimmed)
+    }
+}
+
 /// 启动器自己的配置目录：%APPDATA%\mc-launcher
 pub fn launcher_dir() -> PathBuf {
     if let Some(appdata) = std::env::var_os("APPDATA") {
