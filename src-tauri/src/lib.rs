@@ -50,6 +50,7 @@ pub fn run() {
             commands::game_dir::switch_game_dir,
             commands::game_dir::open_game_dir,
             commands::game_dir::game_dir_revision,
+            commands::migration::plan_game_migration,
             commands::servers::list_servers,
             commands::servers::add_server,
             commands::servers::remove_server,
