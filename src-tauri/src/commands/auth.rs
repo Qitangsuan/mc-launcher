@@ -36,6 +36,7 @@ pub fn login_offline(username: String) -> Result<Account, String> {
         user_type: "legacy".into(),
         kind: "offline".into(),
         refresh_token: None,
+        auth_server: String::new(),
     };
     account::upsert(acc)
 }
@@ -145,4 +146,36 @@ pub async fn ms_refresh() -> Result<Account, String> {
     };
     let acc = microsoft::refresh_microsoft_token(&cfg.microsoft_client_id, &refresh_token).await?;
     account::upsert(acc)
+}
+
+/// 用皮肤站账号登录（第三方 Yggdrasil），成功后直接切到该账号。
+#[tauri::command]
+pub async fn login_authlib(
+    server: String,
+    username: String,
+    password: String,
+) -> Result<Account, String> {
+    let server = server.trim().to_string();
+    let username = username.trim().to_string();
+    if username.is_empty() || password.is_empty() {
+        return Err("皮肤站账号和密码不能为空".into());
+    }
+    let profile = crate::core::authlib::authenticate(&server, &username, &password).await?;
+    let acc = Account {
+        username: profile.name,
+        uuid: profile.uuid,
+        access_token: profile.access_token,
+        user_type: "mojang".into(),
+        kind: "authlib".into(),
+        refresh_token: None,
+        auth_server: server.clone(),
+    };
+    let saved = account::upsert(acc)?;
+    // 启动时的注入必须和登录用的皮肤站一致，否则 token 对不上
+    let mut cfg = config::load();
+    if cfg.authlib_server.trim() != server {
+        cfg.authlib_server = server;
+        config::save(&cfg)?;
+    }
+    Ok(saved)
 }

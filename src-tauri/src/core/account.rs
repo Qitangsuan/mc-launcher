@@ -19,6 +19,9 @@ pub struct Account {
     /// 微软账号才有，用来刷新 access token
     #[serde(default)]
     pub refresh_token: Option<String>,
+    /// 皮肤站地址；kind = authlib 时有效，启动时用它确定注入的认证服务器
+    #[serde(default)]
+    pub auth_server: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

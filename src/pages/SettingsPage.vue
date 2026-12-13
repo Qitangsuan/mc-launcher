@@ -27,7 +27,31 @@
             <button class="ghost" disabled>暂不可用</button>
           </div>
         </div>
-        <p class="set-note">账号保存在 %APPDATA%\mc-launcher\accounts.json，不上传任何服务器。</p>
+        <div class="card">
+          <div class="row">
+            <div class="row-main">
+              <span class="lbl">皮肤站账号</span>
+              <span class="desc">用皮肤站账号登录后，启动游戏会使用该站签发的 token。离线 token 皮肤站不认，只用离线账号皮肤不会生效。</span>
+            </div>
+            <span v-if="account?.kind === 'authlib'" class="tag-inline">已登录</span>
+          </div>
+          <div class="row">
+            <div class="row-main">
+              <span class="lbl">登录</span>
+              <span class="desc">{{ account?.kind === 'authlib' ? "当前：" + account.username + " @ " + account.authServer : "填皮肤站地址、账号和密码" }}</span>
+            </div>
+          </div>
+          <div class="skin-form authlib-form">
+            <input class="textinput" v-model="authlibServer" placeholder="https://littleskin.cn/api/yggdrasil" spellcheck="false" />
+            <input class="textinput" v-model="authlibUser" placeholder="邮箱或用户名" autocomplete="username" />
+            <input class="textinput" type="password" v-model="authlibPass" placeholder="密码" autocomplete="current-password" @keyup.enter="doAuthlibLogin" />
+            <button class="ghost" :disabled="authlibBusy || !authlibServer.trim() || !authlibUser.trim() || !authlibPass" @click="doAuthlibLogin">
+              {{ authlibBusy ? "登录中…" : "登录皮肤站" }}
+            </button>
+          </div>
+          <div v-if="authlibMessage" class="skin-state" :class="{ 'authlib-error': authlibMessage.includes('失败') || authlibMessage.includes('404') || authlibMessage.includes('错误') }">{{ authlibMessage }}</div>
+        </div>
+        <p class="set-note">账号保存在 %APPDATA%\mc-launcher\accounts.json，不上传任何服务器。皮肤站密码只用于登录请求，不保存。</p>
       </section>
 
       <section v-if="settingsTab === 'account'" class="set-sec">
@@ -304,6 +328,7 @@ import {
   migrationTask, migrationPlan, migrationSelection, migrationAutoSwitch, migrationBusy,
   migrationShowPlan, migrationDiscardConfirm, migrationPhaseText,
   pickMigrationTarget, startMigration, cancelMigration, resumeMigration, applyMigration, discardMigration,
+  loginAuthlib, normalizeAuthlibServer,
 } from "../launcher";
 
 import { computed, ref, watch } from "vue";
@@ -338,6 +363,31 @@ function migSelectedBytes() {
 const switchingDir = ref(false);
 const skinServer = ref(config.value.authlibServer);
 const skinSaving = ref(false);
+const authlibServer = ref(config.value.authlibServer);
+const authlibUser = ref("");
+const authlibPass = ref("");
+const authlibBusy = ref(false);
+const authlibMessage = ref("");
+
+watch(
+  () => config.value.authlibServer,
+  (value) => {
+    if (!authlibServer.value) authlibServer.value = value;
+  },
+  { immediate: true },
+);
+
+async function doAuthlibLogin() {
+  authlibBusy.value = true;
+  authlibMessage.value = "";
+  try {
+    const result = await loginAuthlib(authlibServer.value.trim(), authlibUser.value.trim(), authlibPass.value);
+    authlibMessage.value = result.message;
+    if (result.ok) authlibPass.value = "";
+  } finally {
+    authlibBusy.value = false;
+  }
+}
 
 watch(
   () => config.value.authlibServer,
@@ -355,7 +405,7 @@ async function saveSkinServer() {
   }
   skinSaving.value = true;
   try {
-    config.value.authlibServer = value;
+    config.value.authlibServer = normalizeAuthlibServer(value);
     await saveConfig();
     showToast(value ? "皮肤站已启用，下次启动生效" : "已关闭皮肤站");
   } finally {
@@ -447,6 +497,9 @@ const tabs: { label: string; value: typeof settingsTab.value }[] = [
 .skin-desc { display: block; font-size: var(--fs-11); color: var(--muted); margin-top: 4px; line-height: 1.6; max-width: 64ch; }
 .skin-form { display: flex; gap: 8px; margin-top: 12px; align-items: center; }
 .skin-form .textinput { flex: 1; min-width: 0; }
+.authlib-form { flex-wrap: wrap; }
+.authlib-error { color: var(--danger); }
+.authlib-form .textinput:nth-child(1) { flex-basis: 100%; }
 .skin-state { display: block; font-size: var(--fs-11); color: var(--muted); margin-top: 10px; word-break: break-all; }
 .skin-note { display: block; font-size: var(--fs-11); color: var(--muted); margin-top: 4px; line-height: 1.6; }
 .save-row { display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin-top: 16px; }
