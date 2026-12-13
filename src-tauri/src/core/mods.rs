@@ -59,7 +59,7 @@ pub fn validate_mod_file_name(name: &str) -> Result<(), String> {
 /// 当前实例的 mods 目录（尊重版本隔离开关）。
 pub fn mods_dir_for(version_id: &str) -> Result<PathBuf, String> {
     paths::validate_id(version_id)?;
-    let game_dir = paths::default_game_dir();
+    let game_dir = paths::game_dir();
     let cfg = config::load();
     let work = paths::working_dir(&game_dir, version_id, cfg.isolate_versions);
     Ok(work.join("mods"))
@@ -617,7 +617,7 @@ pub async fn install_modrinth_mod(version_id: &str, project_id: &str) -> Result<
     let mods_dir = mods_dir_for(version_id)?;
     std::fs::create_dir_all(&mods_dir).map_err(|e| format!("创建 mods 目录失败: {e}"))?;
 
-    let game_dir = paths::default_game_dir();
+    let game_dir = paths::game_dir();
     let (loader, game_version) = detect_instance(&game_dir, version_id)?;
 
     let versions = fetch_project_versions(project_id).await?;
@@ -901,7 +901,7 @@ pub async fn check_mod_update(
     let sha1 = crate::core::download::sha1_file(&path)
         .ok_or_else(|| format!("计算 {file_name} 的 SHA1 失败"))?;
 
-    let game_dir = crate::core::paths::default_game_dir();
+    let game_dir = crate::core::paths::game_dir();
     let (loader, game_version) = detect_instance(&game_dir, version_id)?;
 
     let client = reqwest::Client::builder()

@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod content;
+pub mod game_dir;
 pub mod mods;
 pub mod servers;
 pub mod settings;

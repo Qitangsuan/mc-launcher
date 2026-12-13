@@ -21,7 +21,7 @@ pub struct ResourcePackInfo {
 /// 资源包目录：`<working_dir>/resourcepacks`
 fn dir(version_id: &str) -> Result<PathBuf, String> {
     crate::core::paths::validate_id(version_id)?;
-    let game_dir = crate::core::paths::default_game_dir();
+    let game_dir = crate::core::paths::game_dir();
     let cfg = crate::core::config::load();
     let work = crate::core::paths::working_dir(&game_dir, version_id, cfg.isolate_versions);
     Ok(work.join("resourcepacks"))

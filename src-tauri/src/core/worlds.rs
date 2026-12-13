@@ -23,7 +23,7 @@ pub struct WorldInfo {
 /// 存档目录：`<working_dir>/saves`
 fn saves_dir(version_id: &str) -> Result<PathBuf, String> {
     crate::core::paths::validate_id(version_id)?;
-    let game_dir = crate::core::paths::default_game_dir();
+    let game_dir = crate::core::paths::game_dir();
     let cfg = crate::core::config::load();
     let work = crate::core::paths::working_dir(&game_dir, version_id, cfg.isolate_versions);
     Ok(work.join("saves"))
@@ -48,7 +48,7 @@ fn dir_size(path: &Path) -> u64 {
 
 /// 共享存档目录：`<game_dir>/saves`（隔离模式下版本看不到它，但可以复制过去）
 fn shared_saves_dir() -> PathBuf {
-    crate::core::paths::default_game_dir().join("saves")
+    crate::core::paths::game_dir().join("saves")
 }
 
 /// 扫描存档
