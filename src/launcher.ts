@@ -49,6 +49,65 @@ export interface ModInfo {
 export interface ModUpdate { fileName: string; name: string; currentVersion: string; latestVersion: string; downloadUrl: string; newFileName: string; }
 export interface ModrinthHit { projectId: string; title: string; description: string; downloads: number; iconUrl: string | null; }
 
+/* ── 游戏数据迁移 ── */
+export interface MigrationSelection { logs: boolean; runtime: boolean; unknown: boolean; }
+export interface MigrationPlanCategory {
+  key: string;
+  label: string;
+  mode: string;
+  required: boolean;
+  files: number;
+  bytes: number;
+  estimatedBytes: number;
+  examples: string[];
+}
+export interface MigrationUnknownEntry { relative: string; kind: string; files: number; bytes: number; }
+export interface MigrationPlan {
+  planId: string;
+  sourceDir: string;
+  targetDir: string;
+  sourceRevision: number;
+  canProceed: boolean;
+  blockers: string[];
+  warnings: string[];
+  categories: MigrationPlanCategory[];
+  unknown: MigrationUnknownEntry[];
+  unknownSummary: { entries: number; files: number; bytes: number };
+  cacheExcluded: { files: number; bytes: number };
+  totals: {
+    includeFiles: number;
+    includeBytes: number;
+    includeEstimatedBytes: number;
+    logsFiles: number;
+    logsBytes: number;
+    runtimeFiles: number;
+    runtimeBytes: number;
+    unknownFiles: number;
+    unknownBytes: number;
+    optionalExtraBytes: number;
+    requiredBytes: number;
+  };
+  target: { path: string; exists: boolean; empty: boolean; writable: boolean; freeBytes: number };
+}
+export type MigrationPhase = "copying" | "verifying" | "ready" | "completed" | "copied" | "cancelled" | "failed";
+export interface MigrationTask {
+  id: string;
+  phase: MigrationPhase;
+  sourceDir: string;
+  targetDir: string;
+  stagingDir: string;
+  totalFiles: number;
+  doneFiles: number;
+  totalBytes: number;
+  doneBytes: number;
+  percent: number;
+  current: string;
+  message: string;
+  error: string | null;
+  canResume: boolean;
+  autoSwitch: boolean;
+}
+
 /* ── 环境 ── */
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -116,6 +175,13 @@ export const modsQuery = ref("");
 export type ModsFilter = "all" | "enabled" | "disabled" | "updatable";
 export const modsFilter = ref<ModsFilter>("all");
 export const detailMod = ref<ModInfo | null>(null);
+export const migrationTask = ref<MigrationTask | null>(null);
+export const migrationPlan = ref<MigrationPlan | null>(null);
+export const migrationSelection = ref<MigrationSelection>({ logs: false, runtime: false, unknown: false });
+export const migrationAutoSwitch = ref(false);
+export const migrationBusy = ref(false);
+export const migrationShowPlan = ref(false);
+export const migrationDiscardConfirm = ref(false);
 
 /* ── 计算 ── */
 export const selected = computed(() => versions.value.find((v) => v.id === selectedId.value) ?? null);
@@ -1112,6 +1178,127 @@ export async function importWorld() {
   }
 }
 
+/* ── 游戏数据迁移 ── */
+
+export function migrationPhaseText(task: MigrationTask): string {
+  switch (task.phase) {
+    case "copying": return "复制中";
+    case "verifying": return "校验中";
+    case "ready": return "副本已就绪";
+    case "completed": return "迁移完成";
+    case "copied": return "复制完成";
+    case "cancelled": return "已停止，可继续";
+    case "failed": return "迁移失败";
+    default: return task.message || "未知状态";
+  }
+}
+
+export async function refreshMigrationStatus() {
+  if (!isTauri) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    migrationTask.value = (await invoke<MigrationTask | null>("get_game_migration_status")) ?? null;
+  } catch (e) {
+    pushLog("读取迁移状态失败: " + String(e));
+  }
+}
+
+export async function pickMigrationTarget() {
+  if (!isTauri) return;
+  try {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const picked = await open({ directory: true, multiple: false, title: "选择新的游戏目录（空目录或尚不存在）" });
+    if (!picked || typeof picked !== "string") return;
+    await planMigration(picked);
+  } catch (e) {
+    pushLog("选择目录失败: " + String(e));
+  }
+}
+
+export async function planMigration(target: string) {
+  if (!isTauri) return;
+  migrationBusy.value = true;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    migrationPlan.value = await invoke<MigrationPlan>("plan_game_migration", { target });
+    migrationShowPlan.value = true;
+  } catch (e) {
+    pushLog("生成迁移计划失败: " + String(e));
+    showToast("生成迁移计划失败，看日志");
+  } finally {
+    migrationBusy.value = false;
+  }
+}
+
+export async function startMigration() {
+  const plan = migrationPlan.value;
+  if (!plan) return;
+  migrationBusy.value = true;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    migrationTask.value = await invoke<MigrationTask>("start_game_migration", {
+      target: plan.targetDir,
+      selection: migrationSelection.value,
+      autoSwitch: migrationAutoSwitch.value,
+    });
+    migrationShowPlan.value = false;
+    showToast("开始复制游戏数据");
+  } catch (e) {
+    pushLog("开始迁移失败: " + String(e));
+    showToast("开始迁移失败，看日志");
+  } finally {
+    migrationBusy.value = false;
+  }
+}
+
+export async function cancelMigration() {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    migrationTask.value = await invoke<MigrationTask>("cancel_game_migration");
+    showToast("已请求停止");
+  } catch (e) {
+    pushLog("停止迁移失败: " + String(e));
+  }
+}
+
+export async function resumeMigration() {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    migrationTask.value = await invoke<MigrationTask>("resume_game_migration");
+    showToast("继续复制");
+  } catch (e) {
+    pushLog("继续迁移失败: " + String(e));
+    showToast("无法继续，看日志");
+  }
+}
+
+export async function applyMigration() {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    migrationTask.value = await invoke<MigrationTask>("apply_game_migration");
+    await loadVersions();
+    await loadConfig();
+    await refreshVersionContent();
+    showToast("已切换到新目录");
+  } catch (e) {
+    pushLog("切换目录失败: " + String(e));
+    showToast("切换失败，看日志");
+  }
+}
+
+export async function discardMigration() {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("discard_game_migration");
+    migrationDiscardConfirm.value = false;
+    migrationTask.value = null;
+    showToast("已清理未完成副本");
+  } catch (e) {
+    pushLog("清理失败: " + String(e));
+    showToast("清理失败，看日志");
+  }
+}
+
 /* ── 初始化 ── */
 export async function initLauncher() {
   try {
@@ -1121,9 +1308,13 @@ export async function initLauncher() {
   await loadAccounts();
   await loadConfig();
   await refreshRunning();
+  await refreshMigrationStatus();
   if (isTauri) {
     try {
       const { listen } = await import("@tauri-apps/api/event");
+      await listen<MigrationTask>("migration-progress", (e) => {
+        migrationTask.value = e.payload;
+      });
       await listen<DownloadProgress>("download-progress", (e) => {
         progress.value = e.payload;
         if (installingId.value && e.payload.total > 0) {
