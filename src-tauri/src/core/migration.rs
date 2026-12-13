@@ -38,8 +38,12 @@ enum Bucket {
     Content,
     /// 用户备份。
     Backups,
-    /// 历史日志、崩溃报告、可重建缓存（默认不复制，可选保留）。
-    Optional,
+    /// 历史日志与崩溃报告（默认不复制，可选保留）。
+    Logs,
+    /// 游戏目录自带的 Java 运行时（默认不复制，可选保留，不自动信任）。
+    Runtime,
+    /// 已确认可重建的下载缓存（结构识别，不提供复制）。
+    Cache,
     /// 未识别的目录或文件（必须让用户确认，不能静默丢弃）。
     Unknown,
     /// 启动器 / 账号 / 认证数据：不属于游戏环境，永不复制。
@@ -52,7 +56,9 @@ impl Bucket {
             Bucket::GameCore => "gameCore",
             Bucket::Content => "content",
             Bucket::Backups => "backups",
-            Bucket::Optional => "optional",
+            Bucket::Logs => "logs",
+            Bucket::Runtime => "runtime",
+            Bucket::Cache => "cache",
             Bucket::Unknown => "unknown",
             Bucket::Exclude => "exclude",
         }
@@ -63,7 +69,9 @@ impl Bucket {
             Bucket::GameCore => "游戏版本、依赖与资源",
             Bucket::Content => "模组、存档、资源包与配置",
             Bucket::Backups => "用户备份",
-            Bucket::Optional => "历史日志、崩溃报告与可重建缓存",
+            Bucket::Logs => "历史日志与崩溃报告",
+            Bucket::Runtime => "游戏目录附带的 Java 运行时",
+            Bucket::Cache => "可重建的下载缓存",
             Bucket::Unknown => "未识别的目录或文件",
             Bucket::Exclude => "启动器或账号数据",
         }
@@ -89,7 +97,8 @@ fn top_bucket(name: &str) -> Bucket {
             Bucket::Content
         }
         "backups" => Bucket::Backups,
-        "logs" | "crash-reports" | "runtime" => Bucket::Optional,
+        "logs" | "crash-reports" => Bucket::Logs,
+        "runtime" => Bucket::Runtime,
         // 启动器 / 账号 / 认证数据：不属于游戏环境，永不复制。
         "launcher_accounts.json" | "launcher_profiles.json"
         | "launcher_profiles_microsoft_store.json" | "launcher_entitlements.json"
@@ -124,7 +133,7 @@ fn bucket_for_rel(rel: &str, default: Bucket) -> Bucket {
     if let Some(rest) = lower.strip_prefix("versions/") {
         let parts: Vec<&str> = rest.split('/').collect();
         if parts.len() >= 2 && (parts[1] == "logs" || parts[1] == "crash-reports") {
-            return Bucket::Optional;
+            return Bucket::Logs;
         }
     }
     default
@@ -156,7 +165,9 @@ struct Totals {
     core: Acc,
     content: Acc,
     backups: Acc,
-    optional: Acc,
+    logs: Acc,
+    runtime: Acc,
+    cache: Acc,
 }
 
 impl Totals {
@@ -165,7 +176,9 @@ impl Totals {
             Bucket::GameCore => &mut self.core,
             Bucket::Content => &mut self.content,
             Bucket::Backups => &mut self.backups,
-            Bucket::Optional => &mut self.optional,
+            Bucket::Logs => &mut self.logs,
+            Bucket::Runtime => &mut self.runtime,
+            Bucket::Cache => &mut self.cache,
             Bucket::Unknown | Bucket::Exclude => unreachable!("未识别与排除项单独统计"),
         }
     }
@@ -208,11 +221,15 @@ pub struct PlanTotals {
     pub include_files: u64,
     pub include_bytes: u64,
     pub include_estimated_bytes: u64,
-    pub optional_files: u64,
-    pub optional_bytes: u64,
+    pub logs_files: u64,
+    pub logs_bytes: u64,
+    pub runtime_files: u64,
+    pub runtime_bytes: u64,
     pub unknown_files: u64,
     pub unknown_bytes: u64,
-    /// 预计实际占用（已含 5% / 512 MiB 余量）。
+    /// 把可选内容（日志、自带 Java、未识别）全部勾选时，额外需要的空间。
+    pub optional_extra_bytes: u64,
+    /// 必复制内容的预计实际占用（已含 5% / 512 MiB 余量）。
     pub required_bytes: u64,
 }
 
@@ -224,6 +241,13 @@ pub struct TargetInfo {
     pub empty: bool,
     pub writable: bool,
     pub free_bytes: u64,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExcludedInfo {
+    pub files: u64,
+    pub bytes: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -239,6 +263,7 @@ pub struct MigrationPlan {
     pub categories: Vec<PlanCategory>,
     pub unknown: Vec<UnknownEntry>,
     pub unknown_summary: UnknownSummary,
+    pub cache_excluded: ExcludedInfo,
     pub totals: PlanTotals,
     pub target: TargetInfo,
 }
@@ -259,7 +284,7 @@ fn new_plan_id() -> String {
 
 /// 路径规范化：存在的部分取真实路径，不存在的部分按原样拼回去，
 /// 这样「目标还没创建」也能和源目录做父子关系比较。
-fn comparable(path: &Path) -> PathBuf {
+pub fn comparable(path: &Path) -> PathBuf {
     if let Ok(c) = path.canonicalize() {
         return c;
     }
@@ -305,7 +330,7 @@ fn strip_verbatim(path: PathBuf) -> PathBuf {
 }
 
 /// child 是否等于 parent 或位于 parent 之下（Windows 路径不区分大小写）。
-fn is_within(child: &str, parent: &str) -> bool {
+pub fn is_within(child: &str, parent: &str) -> bool {
     let c = child.trim_end_matches('\\').to_ascii_lowercase();
     let p = parent.trim_end_matches('\\').to_ascii_lowercase();
     c == p || c.starts_with(&format!("{p}\\"))
@@ -347,8 +372,12 @@ fn probe_writable(dir: &Path) -> bool {
 }
 
 /// 目标卷剩余空间（字节）。取最近的存在祖先，避免目标尚未创建时取不到。
+pub fn free_bytes(path: &Path) -> u64 {
+    free_bytes_impl(path)
+}
+
 #[cfg(windows)]
-fn free_bytes(path: &Path) -> u64 {
+fn free_bytes_impl(path: &Path) -> u64 {
     use std::os::windows::ffi::OsStrExt;
 
     #[link(name = "kernel32")]
@@ -382,7 +411,7 @@ fn free_bytes(path: &Path) -> u64 {
 }
 
 #[cfg(not(windows))]
-fn free_bytes(_path: &Path) -> u64 {
+fn free_bytes_impl(_path: &Path) -> u64 {
     0
 }
 
@@ -602,7 +631,7 @@ pub fn plan_with_source(
                 warnings.push(format!(
                     "已识别下载缓存 {rel}（结构确认可重建），默认不复制"
                 ));
-                Bucket::Optional
+                Bucket::Cache
             } else {
                 warnings.push(format!(
                     "无法确认 {rel} 是否可重建，已归入未识别，需要你确认"
@@ -616,6 +645,16 @@ pub fn plan_with_source(
         match bucket {
             Bucket::Exclude => {
                 warnings.push(format!("启动器或账号数据，不参与迁移：{rel}"));
+            }
+            Bucket::Cache => {
+                if meta.is_dir() {
+                    let (files, bytes) = measure_tree(&entry.path(), 0);
+                    totals.cache.files += files;
+                    totals.cache.bytes += bytes;
+                } else {
+                    totals.cache.files += 1;
+                    totals.cache.bytes += meta.len();
+                }
             }
             Bucket::Unknown => {
                 if meta.is_dir() {
@@ -667,7 +706,8 @@ pub fn plan_with_source(
         (Bucket::GameCore, &totals.core),
         (Bucket::Content, &totals.content),
         (Bucket::Backups, &totals.backups),
-        (Bucket::Optional, &totals.optional),
+        (Bucket::Logs, &totals.logs),
+        (Bucket::Runtime, &totals.runtime),
     ] {
         categories.push(PlanCategory {
             key: bucket.key().into(),
@@ -701,21 +741,32 @@ pub fn plan_with_source(
             human_mib(unknown_summary.bytes)
         ));
     }
-    if totals.optional.files > 0 {
+    if totals.logs.files > 0 || totals.runtime.files > 0 {
         warnings.push(format!(
-            "{} 个文件属于日志 / 崩溃报告 / 可重建缓存，默认不复制",
-            totals.optional.files
+            "日志与崩溃报告 {} 个文件、游戏自带 Java {} 个文件，默认不复制",
+            totals.logs.files, totals.runtime.files
+        ));
+    }
+    if totals.cache.files > 0 {
+        warnings.push(format!(
+            "已识别下载缓存 {} 个文件 / {}，结构确认可重建，不提供复制",
+            totals.cache.files,
+            human_mib(totals.cache.bytes)
         ));
     }
 
+    let optional_extra = totals.logs.alloc + totals.runtime.alloc + unknown_summary.bytes;
     let totals_out = PlanTotals {
         include_files: totals.core.files + totals.content.files + totals.backups.files,
         include_bytes: totals.core.bytes + totals.content.bytes + totals.backups.bytes,
         include_estimated_bytes: include_alloc,
-        optional_files: totals.optional.files,
-        optional_bytes: totals.optional.bytes,
+        logs_files: totals.logs.files,
+        logs_bytes: totals.logs.bytes,
+        runtime_files: totals.runtime.files,
+        runtime_bytes: totals.runtime.bytes,
         unknown_files: unknown_summary.files,
         unknown_bytes: unknown_summary.bytes,
+        optional_extra_bytes: optional_extra,
         required_bytes,
     };
 
@@ -730,6 +781,10 @@ pub fn plan_with_source(
         categories,
         unknown: unknown_entries,
         unknown_summary,
+        cache_excluded: ExcludedInfo {
+            files: totals.cache.files,
+            bytes: totals.cache.bytes,
+        },
         totals: totals_out,
         target: TargetInfo {
             path: target_str,
@@ -739,6 +794,124 @@ pub fn plan_with_source(
             free_bytes: free,
         },
     })
+}
+
+/* ── 复制清单 ── */
+
+/// 复制任务用：勾选哪些可选内容。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Selection {
+    pub logs: bool,
+    pub runtime: bool,
+    pub unknown: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct PlannedFile {
+    pub rel: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Default)]
+pub struct CollectResult {
+    pub files: Vec<PlannedFile>,
+    pub dirs: Vec<String>,
+    pub total_bytes: u64,
+}
+
+/// 按选择枚举要复制的文件与目录（含空目录）。
+///
+/// 计划阶段只统计数量，复制阶段再用这里拿完整清单；两个阶段走同一套分类规则，
+/// 避免出现「预览说 9000 个文件、实际复制 9000+」。
+pub fn collect_files(source: &Path, selection: Selection) -> Result<CollectResult, String> {
+    let mut out = CollectResult::default();
+    let entries = std::fs::read_dir(source).map_err(|e| format!("读取当前游戏目录失败：{e}"))?;
+    let mut items: Vec<_> = entries.flatten().collect();
+    items.sort_by_key(|e| e.file_name());
+    for entry in items {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let meta = std::fs::symlink_metadata(entry.path())
+            .map_err(|e| format!("无法读取 {name}：{e}"))?;
+        if is_reparse(&meta) {
+            return Err(format!("发现目录联接或符号链接：{name}，第一版不支持迁移"));
+        }
+        let bucket = if meta.is_dir() && name.eq_ignore_ascii_case("cache") {
+            if is_known_download_cache(&entry.path()) {
+                Bucket::Cache
+            } else {
+                Bucket::Unknown
+            }
+        } else {
+            top_bucket(&name)
+        };
+        let wanted = match bucket {
+            Bucket::GameCore | Bucket::Content | Bucket::Backups => true,
+            Bucket::Logs => selection.logs,
+            Bucket::Runtime => selection.runtime,
+            Bucket::Cache | Bucket::Exclude => false,
+            Bucket::Unknown => selection.unknown,
+        };
+        if !wanted {
+            continue;
+        }
+        if meta.is_dir() {
+            collect_walk(&entry.path(), &name, bucket, selection, &mut out)?;
+        } else if !is_never_copied(&name) {
+            out.total_bytes += meta.len();
+            out.files.push(PlannedFile {
+                rel: name,
+                size: meta.len(),
+            });
+        }
+    }
+    Ok(out)
+}
+
+fn collect_walk(
+    root: &Path,
+    rel: &str,
+    default: Bucket,
+    selection: Selection,
+    out: &mut CollectResult,
+) -> Result<(), String> {
+    out.dirs.push(rel.to_string());
+    let entries = std::fs::read_dir(root).map_err(|e| format!("读取目录失败 {rel}：{e}"))?;
+    let mut items: Vec<_> = entries.flatten().collect();
+    items.sort_by_key(|e| e.file_name());
+    for entry in items {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let child_rel = format!("{rel}/{name}");
+        let meta = std::fs::symlink_metadata(entry.path())
+            .map_err(|e| format!("无法读取 {child_rel}：{e}"))?;
+        if is_reparse(&meta) {
+            return Err(format!(
+                "发现目录联接或符号链接：{child_rel}，第一版不支持迁移"
+            ));
+        }
+        // 版本目录里的 logs / crash-reports 要按文件级规则降级到「可选」，
+        // 不能因为顶层 versions/ 被选中就顺带复制。
+        let bucket = bucket_for_rel(&child_rel, default);
+        let wanted = match bucket {
+            Bucket::GameCore | Bucket::Content | Bucket::Backups => true,
+            Bucket::Logs => selection.logs,
+            Bucket::Runtime => selection.runtime,
+            Bucket::Unknown => selection.unknown,
+            Bucket::Cache | Bucket::Exclude => false,
+        };
+        if meta.is_dir() {
+            if is_never_copied(&child_rel) || !wanted {
+                continue;
+            }
+            collect_walk(&entry.path(), &child_rel, default, selection, out)?;
+        } else if !is_never_copied(&child_rel) && wanted {
+            out.total_bytes += meta.len();
+            out.files.push(PlannedFile {
+                rel: child_rel,
+                size: meta.len(),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn human_mib(bytes: u64) -> String {
@@ -805,8 +978,8 @@ mod tests {
         assert_eq!(top_bucket("saves"), Bucket::Content);
         assert_eq!(top_bucket("options.txt"), Bucket::Content);
         assert_eq!(top_bucket("backups"), Bucket::Backups);
-        assert_eq!(top_bucket("logs"), Bucket::Optional);
-        assert_eq!(top_bucket("runtime"), Bucket::Optional);
+        assert_eq!(top_bucket("logs"), Bucket::Logs);
+        assert_eq!(top_bucket("runtime"), Bucket::Runtime);
         assert_eq!(top_bucket("launcher_profiles.json"), Bucket::Exclude);
         assert_eq!(top_bucket("weird_dir"), Bucket::Unknown);
     }
@@ -823,11 +996,11 @@ mod tests {
     fn version_logs_are_optional_not_required() {
         assert_eq!(
             bucket_for_rel("versions/26.2/logs/latest.log", Bucket::GameCore),
-            Bucket::Optional
+            Bucket::Logs
         );
         assert_eq!(
             bucket_for_rel("versions/26.2/crash-reports/crash.txt", Bucket::GameCore),
-            Bucket::Optional
+            Bucket::Logs
         );
         assert_eq!(
             bucket_for_rel("versions/26.2/mods/a.jar", Bucket::GameCore),
@@ -894,9 +1067,13 @@ mod tests {
         assert_eq!(category(&plan, "content").files, 2);
         assert_eq!(category(&plan, "backups").files, 1);
 
-        // 可选：根 logs、版本内 logs、runtime、cache 两个文件
-        assert_eq!(category(&plan, "optional").files, 5);
-        assert!(category(&plan, "optional").required == false);
+        // 可选：根 logs、版本内 logs；游戏自带 Java 单独一类
+        assert_eq!(category(&plan, "logs").files, 2);
+        assert_eq!(category(&plan, "runtime").files, 1);
+        assert!(!category(&plan, "logs").required);
+        assert!(!category(&plan, "runtime").required);
+        // 结构识别出的下载缓存不提供复制
+        assert_eq!(plan.cache_excluded.files, 2);
 
         // 未识别：mystery 目录
         assert_eq!(plan.unknown_summary.entries, 1);
@@ -919,7 +1096,11 @@ mod tests {
             .warnings
             .iter()
             .any(|w| w.contains("launcher_profiles.json")));
-        assert!(plan.warnings.iter().any(|w| w.contains("下载缓存") || w.contains("cache")));
+        assert!(plan.warnings.iter().any(|w| w.contains("下载缓存")));
+        assert!(plan
+            .warnings
+            .iter()
+            .any(|w| w.contains("日志与崩溃报告")));
     }
 
     #[test]
@@ -947,6 +1128,34 @@ mod tests {
         let plan = plan_with_source(&src, &target.display().to_string(), 0).unwrap();
         assert!(!plan.can_proceed);
         assert!(plan.blockers.iter().any(|b| b.contains("上级目录不存在")));
+    }
+
+    #[test]
+    fn collect_files_respects_selection_and_keeps_empty_dirs() {
+        let src = temp_dir("collect");
+        build_source(&src);
+        // 空目录必须保留：部分游戏和模组按目录是否存在决定行为
+        fs::create_dir_all(src.join("saves").join("empty_world")).unwrap();
+
+        let all = collect_files(
+            &src,
+            Selection {
+                logs: true,
+                runtime: true,
+                unknown: true,
+            },
+        )
+        .unwrap();
+        // 必复制 8 + logs 2 + runtime 1 + 未识别 1
+        assert_eq!(all.files.len(), 12);
+        assert!(all.dirs.iter().any(|d| d == "saves/empty_world"));
+        assert!(all.files.iter().any(|f| f.rel == "mystery/foo.bin"));
+
+        let bare = collect_files(&src, Selection::default()).unwrap();
+        assert_eq!(bare.files.len(), 8);
+        assert!(!bare.files.iter().any(|f| f.rel.starts_with("mystery/")));
+        assert!(!bare.files.iter().any(|f| f.rel.ends_with("latest.log")));
+        assert!(!bare.files.iter().any(|f| f.rel.contains("session.lock")));
     }
 
     #[cfg(windows)]

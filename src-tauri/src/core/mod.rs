@@ -10,6 +10,7 @@ pub mod java_download;
 pub mod manifest;
 pub mod microsoft;
 pub mod migration;
+pub mod migration_task;
 pub mod mods;
 pub mod natives;
 pub mod paths;

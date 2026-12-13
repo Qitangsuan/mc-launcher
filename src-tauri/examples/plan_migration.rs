@@ -40,9 +40,18 @@ fn main() {
                 plan.totals.required_bytes as f64 / 1048576.0
             );
             println!(
-                "可选           : {} 个文件 / {:.2} MiB",
-                plan.totals.optional_files,
-                plan.totals.optional_bytes as f64 / 1048576.0
+                "日志与崩溃报告 : {} 个文件 / {:.2} MiB",
+                plan.totals.logs_files,
+                plan.totals.logs_bytes as f64 / 1048576.0
+            );
+            println!(
+                "游戏自带 Java  : {} 个文件 / {:.2} MiB",
+                plan.totals.runtime_files,
+                plan.totals.runtime_bytes as f64 / 1048576.0
+            );
+            println!(
+                "可选额外空间   : {:.2} MiB（全部勾选时）",
+                plan.totals.optional_extra_bytes as f64 / 1048576.0
             );
             println!(
                 "未识别         : {} 项 / {} 个文件 / {:.2} MiB",
