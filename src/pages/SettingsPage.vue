@@ -399,7 +399,7 @@ const tabs: { label: string; value: typeof settingsTab.value }[] = [
 .num { width: 90px; }
 
 /* 迁移 */
-.mig-title { margin-top: 26px; }
+.mig-title { margin: 30px 0 14px; }
 .mig-task { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px; }
 .mig-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .mig-phase { font-size: var(--fs-13); font-weight: 600; }

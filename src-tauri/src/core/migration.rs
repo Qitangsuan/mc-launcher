@@ -311,7 +311,7 @@ pub fn comparable(path: &Path) -> PathBuf {
 /// Windows 的 canonicalize 会返回 \\?\ 开头的 verbatim 路径，显示给用户很怪。
 /// 去掉前缀；UNC 路径还原成 \\\\server\\share 形式。
 #[cfg(windows)]
-fn strip_verbatim(path: PathBuf) -> PathBuf {
+pub fn strip_verbatim(path: PathBuf) -> PathBuf {
     let text = path.to_string_lossy().to_string();
     if let Some(rest) = text.strip_prefix(r"\\?\") {
         if rest.len() >= 2 && rest.as_bytes()[1] == b':' {
@@ -325,7 +325,7 @@ fn strip_verbatim(path: PathBuf) -> PathBuf {
 }
 
 #[cfg(not(windows))]
-fn strip_verbatim(path: PathBuf) -> PathBuf {
+pub fn strip_verbatim(path: PathBuf) -> PathBuf {
     path
 }
 
