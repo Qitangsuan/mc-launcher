@@ -19,6 +19,7 @@ export interface LauncherConfig {
   downloadSource: string;
   downloadConcurrency: number;
   authlibServer: string;
+  gameDir: string;
 }
 export interface ResourcePackInfo { fileName: string; displayName: string; sizeBytes: number; path: string; }
 export interface WorldInfo { dirName: string; displayName: string; sizeBytes: number; lastPlayed: number; path: string; }
@@ -83,6 +84,7 @@ export const config = ref<LauncherConfig>({
   downloadSource: "mirror",
   downloadConcurrency: 8,
   authlibServer: "",
+  gameDir: "",
 });
 export const configSaved = ref<LauncherConfig>({ ...config.value });
 export const gameRunning = ref(false);
