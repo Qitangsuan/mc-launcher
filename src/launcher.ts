@@ -22,6 +22,17 @@ export interface LauncherConfig {
   gameDir: string;
 }
 export interface ResourcePackInfo { fileName: string; displayName: string; sizeBytes: number; path: string; }
+export interface GameDirInfo {
+  resolvedPath: string;
+  isDefault: boolean;
+  exists: boolean;
+  readable: boolean;
+  writable: boolean;
+  versionCount: number;
+  warnings: string[];
+  canSwitch: boolean;
+  directoryRevision: number;
+}
 export interface WorldInfo { dirName: string; displayName: string; sizeBytes: number; lastPlayed: number; path: string; }
 export interface ModInfo {
   fileName: string;
@@ -56,6 +67,8 @@ export const launching = ref(false);
 export const status = ref("就绪");
 export const running = ref(false);
 export const gameDir = ref("");
+export const gameDirIsDefault = ref(true);
+export const directoryRevision = ref(0);
 export const logs = ref<string[]>([]);
 export const remoteVersions = ref<RemoteVersion[]>([]);
 export const remoteLoading = ref(false);
@@ -397,9 +410,16 @@ export async function loadVersions() {
   try {
     if (isTauri) {
       const { invoke } = await import("@tauri-apps/api/core");
-      const res = await invoke<{ gameDir: string; versions: VersionInfo[] }>("scan_versions");
+      const res = await invoke<{
+        gameDir: string;
+        isDefault: boolean;
+        directoryRevision: number;
+        versions: VersionInfo[];
+      }>("scan_versions");
       versions.value = res.versions;
       gameDir.value = res.gameDir;
+      gameDirIsDefault.value = res.isDefault;
+      directoryRevision.value = res.directoryRevision;
       status.value = "已找到 " + res.versions.length + " 个版本";
     } else {
       versions.value = MOCK;
@@ -414,6 +434,51 @@ export async function loadVersions() {
     pushLog("扫描失败: " + String(e));
   } finally {
     loading.value = false;
+  }
+}
+
+/* ── 游戏目录 ── */
+export async function inspectGameDir(path: string | null): Promise<GameDirInfo | null> {
+  if (!isTauri) return null;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<GameDirInfo>("inspect_game_dir", { path });
+  } catch (e) {
+    pushLog("预检游戏目录失败: " + String(e));
+    showToast("预检失败，看日志");
+    return null;
+  }
+}
+
+export async function switchGameDir(path: string | null): Promise<GameDirInfo | null> {
+  if (!isTauri) return null;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const info = await invoke<GameDirInfo>("switch_game_dir", { path });
+    pushLog("游戏目录已切换：" + info.resolvedPath);
+    showToast("游戏目录已切换");
+    await loadVersions();
+    if (!versions.value.some((v) => v.id === selectedId.value)) {
+      if (versions.value.length) selectVersion(versions.value[0].id);
+      else selectedId.value = "";
+    }
+    refreshVersionContent();
+    return info;
+  } catch (e) {
+    pushLog("切换游戏目录失败: " + String(e));
+    showToast("切换失败，看日志");
+    return null;
+  }
+}
+
+export async function openGameDir() {
+  if (!isTauri) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const dir = await invoke<string>("open_game_dir");
+    pushLog("已打开游戏目录：" + dir);
+  } catch (e) {
+    pushLog("打开游戏目录失败: " + String(e));
   }
 }
 

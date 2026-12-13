@@ -53,13 +53,21 @@
         <div class="card">
           <div class="row">
             <div class="row-main">
-              <span class="lbl">游戏目录</span>
+              <span class="lbl">游戏目录 <span v-if="!gameDirIsDefault" class="tag-inline">自定义</span></span>
               <span class="desc">版本、存档、模组都放在这里；换目录不会移动已有文件</span>
             </div>
             <div class="btnrow">
               <span class="path">{{ gameDir || "%APPDATA%\\.minecraft" }}</span>
-              <button class="ghost" disabled>更换</button>
+              <button class="ghost" :disabled="switchingDir" @click="changeDir">{{ switchingDir ? "切换中…" : "更换" }}</button>
+              <button v-if="!gameDirIsDefault" class="ghost" :disabled="switchingDir" @click="resetDir">恢复默认</button>
             </div>
+          </div>
+          <div class="row">
+            <div class="row-main">
+              <span class="lbl">打开游戏目录</span>
+              <span class="desc">当前实际生效的根目录</span>
+            </div>
+            <button class="ghost" @click="openGameDir">打开</button>
           </div>
           <div class="row">
             <div class="row-main">
@@ -183,7 +191,59 @@
 </template>
 
 <script setup lang="ts">
-import { settingsTab, config, configDirty, account, nameInput, gameDir, doLoginOffline, saveConfig, openModsDir, openSavesDir, go } from "../launcher";
+import { settingsTab, config, configDirty, account, nameInput, gameDir, gameDirIsDefault, doLoginOffline, saveConfig, openModsDir, openSavesDir, go, showToast, inspectGameDir, switchGameDir, openGameDir } from "../launcher";
+
+import { ref } from "vue";
+
+const switchingDir = ref(false);
+
+async function changeDir() {
+  const { open, ask } = await import("@tauri-apps/plugin-dialog");
+  const picked = await open({ directory: true, multiple: false, title: "选择游戏目录" });
+  if (!picked || Array.isArray(picked)) return;
+  switchingDir.value = true;
+  try {
+    const info = await inspectGameDir(picked);
+    if (!info) return;
+    if (!info.readable || !info.writable) {
+      showToast(info.readable ? "该目录不可写" : "该目录不存在或不可读");
+      return;
+    }
+    const lines = [
+      "切换到：" + info.resolvedPath,
+      "识别到 " + info.versionCount + " 个版本",
+      ...(info.warnings.length ? ["警告：", ...info.warnings] : []),
+      "",
+      "不会自动移动或删除已有文件。",
+    ];
+    const ok = await ask(lines.join("\n"), {
+      title: "切换游戏目录",
+      kind: "warning",
+      okLabel: "切换",
+      cancelLabel: "取消",
+    });
+    if (!ok) return;
+    await switchGameDir(picked);
+  } finally {
+    switchingDir.value = false;
+  }
+}
+
+async function resetDir() {
+  const { ask } = await import("@tauri-apps/plugin-dialog");
+  const ok = await ask("恢复使用默认目录？当前自定义目录中的文件不会被删除。", {
+    title: "恢复默认目录",
+    okLabel: "恢复",
+    cancelLabel: "取消",
+  });
+  if (!ok) return;
+  switchingDir.value = true;
+  try {
+    await switchGameDir(null);
+  } finally {
+    switchingDir.value = false;
+  }
+}
 
 const tabs: { label: string; value: typeof settingsTab.value }[] = [
   { label: "账号", value: "account" },
@@ -206,5 +266,6 @@ const tabs: { label: string; value: typeof settingsTab.value }[] = [
 .save-hint { font-size: var(--fs-12); color: var(--muted); }
 .save-btn { height: 42px; padding: 0 26px; font-size: var(--fs-13); border: 0; cursor: pointer; }
 .save-btn:disabled { opacity: .55; cursor: default; }
+.tag-inline { font-size: 10px; font-weight: 500; color: #7db36a; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; margin-left: 6px; vertical-align: 1px; }
 .num { width: 90px; }
 </style>
