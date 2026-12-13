@@ -23,8 +23,9 @@ pub fn start_game_migration(
     app: AppHandle,
     target: String,
     selection: MigrationSelection,
+    auto_switch: Option<bool>,
 ) -> Result<TaskStatus, String> {
-    migration_task::start(app, &target, selection)
+    migration_task::start(app, &target, selection, auto_switch.unwrap_or(false))
 }
 
 /// 当前迁移任务状态；没有进行中的任务时返回上次留下的任务记录。
@@ -43,6 +44,12 @@ pub fn cancel_game_migration() -> Result<TaskStatus, String> {
 #[tauri::command]
 pub fn resume_game_migration(app: AppHandle) -> Result<TaskStatus, String> {
     migration_task::resume(app)
+}
+
+/// 副本已就绪但切换失败：重试切换。
+#[tauri::command]
+pub fn apply_game_migration() -> Result<TaskStatus, String> {
+    migration_task::apply()
 }
 
 /// 用户确认后清理本次任务创建的未完成副本，不改动源目录。

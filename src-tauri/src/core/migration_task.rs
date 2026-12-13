@@ -38,7 +38,13 @@ static ACTIVE: Mutex<Option<Arc<TaskHandle>>> = Mutex::new(None);
 #[serde(rename_all = "camelCase")]
 pub enum Phase {
     Copying,
-    /// 复制完成，等待校验/发布（提交三接上）。
+    /// 校验中（复制已完成，正在比对源与副本内容）。
+    Verifying,
+    /// 副本已校验并发布，等待切换；切换失败也停在这里，可重试。
+    Ready,
+    /// 已切换到新目录。
+    Completed,
+    /// 旧版本状态，兼容历史任务记录。
     Copied,
     Cancelled,
     Failed,
@@ -61,6 +67,8 @@ pub struct TaskStatus {
     pub message: String,
     pub error: Option<String>,
     pub can_resume: bool,
+    /// 复制校验完成后是否自动切换目录。
+    pub auto_switch: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -96,6 +104,8 @@ struct PersistedTask {
     done_bytes: u64,
     started_at: u64,
     message: String,
+    #[serde(default)]
+    auto_switch: bool,
 }
 
 struct TaskHandle {
@@ -114,10 +124,21 @@ impl TaskHandle {
     fn update<F: FnOnce(&mut TaskStatus)>(&self, f: F) {
         let mut guard = self.status.lock().unwrap_or_else(|e| e.into_inner());
         f(&mut guard);
-        guard.percent = if guard.total_bytes == 0 {
-            0
-        } else {
-            ((guard.done_bytes as u128 * 100) / guard.total_bytes as u128).min(100) as u32
+        guard.percent = match guard.phase {
+            Phase::Verifying => {
+                if guard.total_files == 0 {
+                    0
+                } else {
+                    ((guard.done_files as u128 * 100) / guard.total_files as u128).min(100) as u32
+                }
+            }
+            _ => {
+                if guard.total_bytes == 0 {
+                    0
+                } else {
+                    ((guard.done_bytes as u128 * 100) / guard.total_bytes as u128).min(100) as u32
+                }
+            }
         };
     }
 }
@@ -136,6 +157,7 @@ pub fn start(
     app: AppHandle,
     target: &str,
     selection: MigrationSelection,
+    auto_switch: bool,
 ) -> Result<TaskStatus, String> {
     if active().is_some() {
         return Err("已有迁移任务在进行".into());
@@ -208,6 +230,7 @@ pub fn start(
         message: "复制中".into(),
         error: None,
         can_resume: false,
+        auto_switch,
     };
 
     let handle = Arc::new(TaskHandle {
@@ -217,7 +240,7 @@ pub fn start(
     set_active(Some(handle.clone()));
     persist(&status, selection)?;
 
-    spawn_copy(app, handle, source, target_path, staging, selection);
+    spawn_copy(app, handle, source, target_path, staging, selection, auto_switch);
     Ok(status)
 }
 
@@ -245,8 +268,9 @@ pub fn status() -> Option<TaskStatus> {
         error: None,
         can_resume: matches!(
             task.phase,
-            Phase::Copying | Phase::Cancelled | Phase::Failed
+            Phase::Copying | Phase::Verifying | Phase::Cancelled | Phase::Failed
         ),
+        auto_switch: task.auto_switch,
     })
 }
 
@@ -307,6 +331,7 @@ pub fn resume(app: AppHandle) -> Result<TaskStatus, String> {
         message: "继续复制".into(),
         error: None,
         can_resume: false,
+        auto_switch: task.auto_switch,
     };
 
     let handle = Arc::new(TaskHandle {
@@ -316,7 +341,7 @@ pub fn resume(app: AppHandle) -> Result<TaskStatus, String> {
     set_active(Some(handle.clone()));
     persist(&status, task.selection)?;
 
-    spawn_copy(app, handle, source, target, staging, task.selection);
+    spawn_copy(app, handle, source, target, staging, task.selection, task.auto_switch);
     Ok(status)
 }
 
@@ -364,15 +389,35 @@ fn spawn_copy(
     target: PathBuf,
     staging: PathBuf,
     selection: MigrationSelection,
+    auto_switch: bool,
 ) {
     std::thread::spawn(move || {
         let cancel_handle = handle.clone();
         let cancel = move || cancel_handle.cancel.load(Ordering::Relaxed);
+        run_pipeline(
+            &app, &handle, &source, &target, &staging, selection, auto_switch, &cancel,
+        );
+        set_active(None);
+    });
+}
 
+/// 复制 → 校验 → 发布 →（可选）切换，整条链都在后台线程里跑。
+fn run_pipeline(
+    app: &AppHandle,
+    handle: &Arc<TaskHandle>,
+    source: &Path,
+    target: &Path,
+    staging: &Path,
+    selection: MigrationSelection,
+    auto_switch: bool,
+    cancel: &dyn Fn() -> bool,
+) {
+    // 1) 复制
+    let copy_result = {
         let progress_handle = handle.clone();
         let progress_app = app.clone();
         let mut last_persist = Instant::now();
-        let on_progress = move |done_files: u64, done_bytes: u64, current: &str| {
+        let callback = move |done_files: u64, done_bytes: u64, current: &str| {
             progress_handle.update(|s| {
                 s.done_files = done_files;
                 s.done_bytes = done_bytes;
@@ -386,43 +431,116 @@ fn spawn_copy(
                 last_persist = Instant::now();
             }
         };
+        copy_into(source, staging, selection.into(), cancel, callback)
+    };
+    let (copied_files, copied_bytes) = match copy_result {
+        Ok(value) => value,
+        Err(err) => return finish_failure(app, handle, selection, "复制失败", err),
+    };
+    handle.update(|s| {
+        s.done_files = copied_files;
+        s.done_bytes = copied_bytes;
+        s.phase = Phase::Verifying;
+        s.message = "完整性校验中".into();
+        s.current = String::new();
+    });
+    emit(app, handle);
+    let _ = persist_current(handle, selection);
 
-        let result = copy_into(&source, &staging, selection.into(), &cancel, on_progress);
-
-        match result {
-            Ok((files, bytes)) => {
-                handle.update(|s| {
-                    s.done_files = files;
-                    s.done_bytes = bytes;
-                    s.phase = Phase::Copied;
-                    s.message = "复制完成，等待校验".into();
-                    s.current = String::new();
-                    s.can_resume = false;
-                });
-                let _ = persist_current(&handle, selection);
-                emit(&app, &handle);
+    // 2) 校验
+    let verify_result = {
+        let progress_handle = handle.clone();
+        let progress_app = app.clone();
+        let mut last_persist = Instant::now();
+        let mut callback = move |done: u64, total: u64, current: &str| {
+            progress_handle.update(|s| {
+                s.done_files = done;
+                s.total_files = total;
+                s.current = current.to_string();
+            });
+            emit(&progress_app, &progress_handle);
+            if last_persist.elapsed().as_millis() >= PERSIST_EVERY_MS {
+                let _ = persist_current(&progress_handle, selection);
+                last_persist = Instant::now();
             }
+        };
+        verify_into(source, staging, selection.into(), cancel, &mut callback)
+    };
+    let report = match verify_result {
+        Ok(report) => report,
+        Err(err) => return finish_failure(app, handle, selection, "校验失败", err),
+    };
+    handle.update(|s| {
+        s.done_files = report.checked;
+        s.message = if report.recopied > 0 {
+            format!("校验完成（重拷 {} 个文件），正在发布", report.recopied)
+        } else {
+            "校验完成，正在发布".into()
+        };
+        s.current = String::new();
+    });
+    emit(app, handle);
+
+    // 3) 发布
+    if let Err(err) = publish(staging, target) {
+        return finish_failure(app, handle, selection, "发布失败", err);
+    }
+
+    // 4) 切换
+    if auto_switch {
+        match crate::commands::game_dir::switch_inner(Some(target.to_string_lossy().to_string())) {
+            Ok(_) => handle.update(|s| {
+                s.phase = Phase::Completed;
+                s.message = "迁移完成".into();
+                s.can_resume = false;
+                s.error = None;
+            }),
             Err(err) => {
-                let cancelled = err == "cancelled";
+                let detail = format!("副本已就绪，但切换失败：{err}");
                 handle.update(|s| {
-                    if cancelled {
-                        s.phase = Phase::Cancelled;
-                        s.message = "已停止，可继续".into();
-                        s.can_resume = true;
-                        s.error = None;
-                    } else {
-                        s.phase = Phase::Failed;
-                        s.message = "复制失败".into();
-                        s.can_resume = true;
-                        s.error = Some(err);
-                    }
+                    s.phase = Phase::Ready;
+                    s.message = detail;
+                    s.error = Some(err);
+                    s.can_resume = true;
                 });
-                let _ = persist_current(&handle, selection);
-                emit(&app, &handle);
             }
         }
-        set_active(None);
+    } else {
+        handle.update(|s| {
+            s.phase = Phase::Ready;
+            s.message = "副本已就绪，可以切换".into();
+            s.can_resume = true;
+            s.error = None;
+        });
+    }
+    let _ = persist_current(handle, selection);
+    emit(app, handle);
+}
+
+fn finish_failure(
+    app: &AppHandle,
+    handle: &TaskHandle,
+    selection: MigrationSelection,
+    stage: &str,
+    err: String,
+) {
+    let cancelled = err == "cancelled";
+    let detail = err.clone();
+    handle.update(|s| {
+        if cancelled {
+            s.phase = Phase::Cancelled;
+            s.message = "已停止，可继续".into();
+            s.can_resume = true;
+            s.error = None;
+        } else {
+            s.phase = Phase::Failed;
+            s.message = format!("{stage}：{detail}");
+            s.can_resume = true;
+            s.error = Some(detail);
+        }
     });
+    let _ = persist_current(handle, selection);
+    emit(app, handle);
 }
 
 /// 复制主体：可测试（不依赖 AppHandle）。
@@ -491,6 +609,141 @@ where
     Ok((done_files, done_bytes))
 }
 
+/* ── 校验、发布与切换重试 ── */
+
+#[derive(Debug, Default)]
+pub struct VerifyReport {
+    pub checked: u64,
+    pub recopied: u64,
+}
+
+/// 全量内容校验：源与副本逐文件比 SHA-1，不一致就重拷一次再比。
+///
+/// 只比大小不够——同尺寸损坏（断电、坏扇区）在复制阶段看不出来。
+pub fn verify_into<F>(
+    source: &Path,
+    staging: &Path,
+    selection: Selection,
+    cancel: &dyn Fn() -> bool,
+    on_progress: &mut F,
+) -> Result<VerifyReport, String>
+where
+    F: FnMut(u64, u64, &str),
+{
+    let collect = migration::collect_files(source, selection)?;
+    let total = collect.files.len() as u64;
+    let mut report = VerifyReport::default();
+    let mut last_emit = Instant::now();
+    for file in &collect.files {
+        if cancel() {
+            return Err("cancelled".into());
+        }
+        let src = source.join(&file.rel);
+        let dst = staging.join(&file.rel);
+        let src_hash = crate::core::download::sha1_file(&src)
+            .ok_or_else(|| format!("读取源文件失败：{}", file.rel))?;
+        let dst_hash = if dst.exists() {
+            crate::core::download::sha1_file(&dst)
+        } else {
+            None
+        };
+        if dst_hash.as_deref() != Some(src_hash.as_str()) {
+            if let Some(parent) = dst.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("创建目录失败 {}：{e}", parent.display()))?;
+            }
+            copy_file(&src, &dst, cancel)?;
+            let again = crate::core::download::sha1_file(&dst)
+                .ok_or_else(|| format!("读取副本失败：{}", file.rel))?;
+            if again != src_hash {
+                return Err(format!("文件校验失败（重拷后仍不一致）：{}", file.rel));
+            }
+            report.recopied += 1;
+        }
+        report.checked += 1;
+        if last_emit.elapsed().as_millis() >= PROGRESS_EVERY_MS || report.checked == total {
+            on_progress(report.checked, total, &file.rel);
+            last_emit = Instant::now();
+        }
+    }
+    Ok(report)
+}
+
+/// 发布：暂存目录变成正式目标目录。
+///
+/// 目标不存在就直接改名；目标已存在且为空就逐项移动（Windows 不允许 rename 到已存在目录）。
+pub fn publish(staging: &Path, target: &Path) -> Result<(), String> {
+    if !staging.exists() {
+        return Err("暂存目录不存在，无法发布".into());
+    }
+    if !target.exists() {
+        return std::fs::rename(staging, target).map_err(|e| format!("发布目录失败：{e}"));
+    }
+    let entries = std::fs::read_dir(staging).map_err(|e| format!("读取暂存目录失败：{e}"))?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let to = target.join(&name);
+        if to.exists() {
+            return Err(format!(
+                "目标目录已有同名内容：{}",
+                name.to_string_lossy()
+            ));
+        }
+        std::fs::rename(entry.path(), &to)
+            .map_err(|e| format!("发布 {} 失败：{e}", name.to_string_lossy()))?;
+    }
+    let _ = std::fs::remove_dir(staging);
+    Ok(())
+}
+
+/// 副本已就绪但上次切换失败：重试切换。
+pub fn apply() -> Result<TaskStatus, String> {
+    if active().is_some() {
+        return Err("迁移任务还在进行".into());
+    }
+    let Some(task) = load_latest() else {
+        return Err("没有迁移任务记录".into());
+    };
+    if task.phase != Phase::Ready {
+        return Err("当前没有已就绪、等待切换的副本".into());
+    }
+    let target = task.target_dir.clone();
+    crate::commands::game_dir::switch_inner(Some(target))
+        .map_err(|e| format!("切换目录失败：{e}"))?;
+    let status = TaskStatus {
+        id: task.id.clone(),
+        phase: Phase::Completed,
+        source_dir: task.source_dir.clone(),
+        target_dir: task.target_dir.clone(),
+        staging_dir: task.staging_dir.clone(),
+        total_files: task.total_files,
+        done_files: task.total_files,
+        total_bytes: task.total_bytes,
+        done_bytes: task.total_bytes,
+        percent: 100,
+        current: String::new(),
+        message: "迁移完成".into(),
+        error: None,
+        can_resume: false,
+        auto_switch: task.auto_switch,
+    };
+    persist(&status, task.selection)?;
+    Ok(status)
+}
+
+/// 迁移进行中时，禁止启动、安装、切换目录等会改动当前环境的操作。
+pub fn is_running() -> bool {
+    active().is_some()
+}
+
+pub fn ensure_not_running() -> Result<(), String> {
+    if is_running() {
+        Err("游戏数据迁移正在进行，等它完成或停止后再操作".into())
+    } else {
+        Ok(())
+    }
+}
+
 fn copy_file(src: &Path, dst: &Path, cancel: &dyn Fn() -> bool) -> Result<(), String> {
     use std::io::{Read, Write};
 
@@ -555,6 +808,7 @@ fn persist(status: &TaskStatus, selection: MigrationSelection) -> Result<(), Str
         done_bytes: status.done_bytes,
         started_at: now_ms(),
         message: status.message.clone(),
+        auto_switch: status.auto_switch,
     };
     let text = serde_json::to_string_pretty(&task).map_err(|e| format!("序列化任务失败：{e}"))?;
     let tmp = dir.join("task.json.tmp");
@@ -762,5 +1016,84 @@ mod tests {
     fn part_path_keeps_original_extension_visible() {
         let p = part_path(Path::new("C:\\Games\\x\\a.jar"));
         assert_eq!(p.file_name().unwrap().to_string_lossy(), "a.jar.mc-part");
+    }
+
+    #[test]
+    fn verify_repairs_same_size_corruption() {
+        let src = temp_dir("verify_src");
+        let staging = temp_dir("verify_dst");
+        write_file(&src, "saves/world.dat", &vec![1u8; 200]);
+        copy_into(&src, &staging, Selection::default(), &no_cancel(), |_, _, _| {}).unwrap();
+        // 同尺寸破坏副本：只比大小的话发现不了
+        write_file(&staging, "saves/world.dat", &vec![2u8; 200]);
+        let mut seen = 0u64;
+        let report = verify_into(
+            &src,
+            &staging,
+            Selection::default(),
+            &no_cancel(),
+            &mut |done, total, _| {
+                seen = done;
+                assert_eq!(total, 1);
+            },
+        )
+        .unwrap();
+        assert_eq!(report.checked, 1);
+        assert_eq!(report.recopied, 1);
+        assert_eq!(seen, 1);
+        assert_eq!(fs::read(staging.join("saves").join("world.dat")).unwrap()[0], 1);
+    }
+
+    #[test]
+    fn verify_restores_missing_file() {
+        let src = temp_dir("verify_missing_src");
+        let staging = temp_dir("verify_missing_dst");
+        write_file(&src, "mods/a.jar", &vec![3u8; 64]);
+        copy_into(&src, &staging, Selection::default(), &no_cancel(), |_, _, _| {}).unwrap();
+        fs::remove_file(staging.join("mods").join("a.jar")).unwrap();
+        let report = verify_into(
+            &src,
+            &staging,
+            Selection::default(),
+            &no_cancel(),
+            &mut |_, _, _| {},
+        )
+        .unwrap();
+        assert_eq!(report.recopied, 1);
+        assert!(staging.join("mods").join("a.jar").exists());
+    }
+
+    #[test]
+    fn publish_renames_into_absent_target_and_moves_into_empty_one() {
+        // 目标不存在：直接改名
+        let staging = temp_dir("publish_absent_src");
+        let target = temp_dir("publish_absent_target");
+        fs::remove_dir_all(&target).unwrap();
+        write_file(&staging, "a.txt", b"x");
+        publish(&staging, &target).unwrap();
+        assert!(target.join("a.txt").exists());
+        assert!(!staging.exists());
+
+        // 目标已存在且为空：逐项移动，空目录也搬
+        let staging2 = temp_dir("publish_empty_src");
+        let target2 = temp_dir("publish_empty_target");
+        write_file(&staging2, "b.txt", b"y");
+        fs::create_dir_all(staging2.join("empty")).unwrap();
+        publish(&staging2, &target2).unwrap();
+        assert!(target2.join("b.txt").exists());
+        assert!(target2.join("empty").is_dir());
+        assert!(!staging2.exists());
+    }
+
+    #[test]
+    fn publish_refuses_to_overwrite() {
+        let staging = temp_dir("publish_conflict_src");
+        let target = temp_dir("publish_conflict_target");
+        write_file(&staging, "a.txt", b"x");
+        write_file(&target, "a.txt", b"y");
+        let err = publish(&staging, &target).unwrap_err();
+        assert!(err.contains("同名"), "err = {err}");
+        // 冲突时不能动目标已有文件
+        assert_eq!(fs::read(target.join("a.txt")).unwrap(), b"y");
     }
 }

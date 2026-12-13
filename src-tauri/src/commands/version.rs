@@ -278,6 +278,7 @@ pub struct LaunchReport {
 
 #[tauri::command]
 pub async fn install_version(app: AppHandle, version_id: String) -> Result<usize, String> {
+    crate::core::migration_task::ensure_not_running()?;
     paths::validate_id(&version_id)?;
     crate::core::download::run_install(&version_id, install_files(&app, &version_id)).await
 }
@@ -355,6 +356,7 @@ async fn install_files(app: &AppHandle, version_id: &str) -> Result<usize, Strin
 
 #[tauri::command]
 pub async fn install_fabric(app: AppHandle, game_version: String) -> Result<String, String> {
+    crate::core::migration_task::ensure_not_running()?;
     paths::validate_id(&game_version)?;
     let game_dir = paths::game_dir();
 
@@ -377,6 +379,7 @@ pub async fn install_fabric(app: AppHandle, game_version: String) -> Result<Stri
 
 #[tauri::command]
 pub async fn install_quilt(app: AppHandle, game_version: String) -> Result<String, String> {
+    crate::core::migration_task::ensure_not_running()?;
     paths::validate_id(&game_version)?;
     let game_dir = paths::game_dir();
 
@@ -426,6 +429,7 @@ pub async fn install_forge(
     loader_version: String,
     neoforge: bool,
 ) -> Result<String, String> {
+    crate::core::migration_task::ensure_not_running()?;
     paths::validate_id(&game_version)?;
     paths::validate_id(&loader_version)?;
     let game_dir = paths::game_dir();
@@ -438,6 +442,7 @@ pub async fn launch_game(
     version_id: String,
     server: Option<String>,
 ) -> Result<LaunchReport, String> {
+    crate::core::migration_task::ensure_not_running()?;
     paths::validate_id(&version_id)?;
     let game_dir = paths::game_dir();
     let version = version::load_resolved(&game_dir, &version_id)?;
@@ -791,6 +796,7 @@ pub fn stop_game() -> Result<(), String> {
 /// 这些会**一起删掉**——前端必须先弹确认框说清楚。
 #[tauri::command]
 pub fn delete_version(app: AppHandle, version_id: String) -> Result<(), String> {
+    crate::core::migration_task::ensure_not_running()?;
     paths::validate_id(&version_id)?;
 
     // 有游戏在跑就一律不许删，避免删到正在读的文件

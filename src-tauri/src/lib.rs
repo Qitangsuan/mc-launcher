@@ -55,6 +55,7 @@ pub fn run() {
             commands::migration::get_game_migration_status,
             commands::migration::cancel_game_migration,
             commands::migration::resume_game_migration,
+            commands::migration::apply_game_migration,
             commands::migration::discard_game_migration,
             commands::servers::list_servers,
             commands::servers::add_server,
