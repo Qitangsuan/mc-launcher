@@ -12,9 +12,13 @@
       <a class="tab" :class="{ on: page === 'home' }" href="#" @click.prevent="go('home')">启动</a>
       <a class="tab" :class="{ on: page === 'library' }" href="#" @click.prevent="go('library')">内容</a>
     </nav>
-    <div class="ver-picker-wrap" v-if="railCollapsed">
+    <div class="ver-picker-wrap" v-if="railCollapsed" @mousedown.stop>
       <details class="ver-picker" ref="pickerEl">
-        <summary><span>{{ selected?.gameVersion ?? "选择版本" }}</span><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></svg></summary>
+        <summary>
+          <span>{{ selected?.gameVersion ?? "选择版本" }}</span>
+          <small v-if="selected && selected.loader !== 'vanilla'" class="ver-loader">{{ loaderLabel(selected.loader) }}</small>
+          <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></svg>
+        </summary>
         <div class="ver-menu">
           <button v-for="v in versions" :key="v.id" class="ver-item" :class="{ on: v.id === selectedId }" @click="pick(v.id)">
             <span>{{ v.id }}</span><small>{{ loaderLabel(v.loader) }} · Java {{ v.javaMajor ?? "?" }}</small>
@@ -52,7 +56,12 @@ function pick(id: string) {
 async function startDrag(e: MouseEvent) {
   if (!isTauri) return;
   const target = e.target as HTMLElement;
-  if (target.closest("button, a, input, label, .tabs, .iconbtn, .win-controls, .brand")) return;
+  if (
+    target.closest(
+      "button, a, input, label, .tabs, .iconbtn, .win-controls, .brand, .ver-picker-wrap, .ver-picker",
+    )
+  )
+    return;
   try {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     await getCurrentWindow().startDragging();
