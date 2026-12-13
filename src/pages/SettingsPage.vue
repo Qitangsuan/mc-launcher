@@ -84,6 +84,43 @@
             <button class="ghost" @click="openSavesDir">打开</button>
           </div>
         </div>
+
+        <h2 class="mig-title">复制游戏数据到新目录</h2>
+        <div class="card">
+          <div class="row">
+            <div class="row-main">
+              <span class="lbl">把当前游戏目录整体复制过去</span>
+              <span class="desc">复制到空目录或新目录，校验完整性后再切换；原目录不会自动删除。适合系统盘快满、想把游戏搬到其他盘。</span>
+            </div>
+            <button class="ghost" :disabled="migrationBusy || migrationRunning" @click="pickMigrationTarget">
+              {{ migrationBusy ? "处理中…" : "选择新目录…" }}
+            </button>
+          </div>
+
+          <div v-if="migrationTask" class="mig-task">
+            <div class="mig-head">
+              <span class="mig-phase" :class="migrationTask.phase">{{ migrationPhaseText(migrationTask) }}</span>
+              <span v-if="migrationTask.totalFiles > 0" class="mig-count">{{ migrationTask.doneFiles }} / {{ migrationTask.totalFiles }} 个文件 · {{ migrationTask.percent }}%</span>
+            </div>
+            <div class="mig-bar"><i :style="{ width: migrationTask.percent + '%' }"></i></div>
+            <div class="mig-meta"><span class="path">{{ migrationTask.sourceDir }}</span><span>→</span><span class="path">{{ migrationTask.targetDir }}</span></div>
+            <div v-if="migrationTask.current" class="mig-current">{{ migrationTask.current }}</div>
+            <div v-if="migrationTask.error" class="mig-error">{{ migrationTask.error }}</div>
+            <div class="mig-actions">
+              <button v-if="migrationRunning" class="ghost danger" @click="cancelMigration">停止（保留进度）</button>
+              <button v-if="migrationTask.canResume && (migrationTask.phase === 'cancelled' || migrationTask.phase === 'failed')" class="ghost" @click="resumeMigration">继续复制</button>
+              <button v-if="migrationTask.phase === 'ready'" class="ghost" @click="applyMigration">切换到新目录</button>
+              <template v-if="migrationTask.phase === 'cancelled' || migrationTask.phase === 'failed'">
+                <button v-if="!migrationDiscardConfirm" class="ghost" @click="migrationDiscardConfirm = true">清理未完成副本</button>
+                <button v-else class="ghost danger" @click="discardMigration">确认清理</button>
+              </template>
+            </div>
+            <p v-if="migrationTask.phase === 'ready'" class="mig-note">副本已完整复制并校验，已发布到目标目录。确认无误后点「切换到新目录」。</p>
+            <p v-if="migrationTask.phase === 'completed'" class="mig-note">迁移完成，原目录仍然保留。确认新环境可用后可以自行清理旧目录；两个目录之后不会自动同步。</p>
+          </div>
+          <div v-else class="mig-empty">还没有迁移任务。</div>
+        </div>
+        <p class="set-note">复制期间不能启动游戏、安装或删除版本、切换目录；建议先退出游戏和其他启动器。</p>
       </section>
 
       <section v-if="settingsTab === 'launch'" class="set-sec">
@@ -187,13 +224,105 @@
         <p class="set-note">游戏日志在游戏工作目录的 logs 下，文件名包含版本和进程号。启动时可在日志面板查看完整路径。</p>
       </section>
     </div>
+
+    <div v-if="migrationShowPlan && migrationPlan" class="modal">
+      <div class="modal-backdrop" @click="migrationShowPlan = false"></div>
+      <div class="modal-card">
+        <button class="modal-close" title="关闭" @click="migrationShowPlan = false">×</button>
+        <h2>复制游戏数据</h2>
+        <p class="mig-sub">{{ migrationPlan.sourceDir }} → {{ migrationPlan.targetDir }}</p>
+
+        <div class="mig-cats">
+          <div v-for="c in migrationPlan.categories" :key="c.key" class="mig-cat">
+            <span class="mig-check" :class="{ on: migCategoryChecked(c), fixed: c.required }" @click="toggleCategory(c)">
+              <svg v-if="migCategoryChecked(c)" viewBox="0 0 24 24"><path d="M5 12l5 5L20 7" /></svg>
+            </span>
+            <div class="mig-cat-main">
+              <span class="mig-cat-name">{{ c.label }}</span>
+              <span class="mig-cat-meta">{{ c.files }} 个文件 · {{ humanSize(c.bytes) }}{{ c.required ? " · 必选" : " · 默认不复制" }}</span>
+            </div>
+          </div>
+          <div v-if="migrationPlan.unknownSummary.entries" class="mig-cat">
+            <span class="mig-check" :class="{ on: migrationSelection.unknown }" @click="migrationSelection.unknown = !migrationSelection.unknown">
+              <svg v-if="migrationSelection.unknown" viewBox="0 0 24 24"><path d="M5 12l5 5L20 7" /></svg>
+            </span>
+            <div class="mig-cat-main">
+              <span class="mig-cat-name">未识别的目录或文件</span>
+              <span class="mig-cat-meta">{{ migrationPlan.unknownSummary.entries }} 项 · {{ migrationPlan.unknownSummary.files }} 个文件 · {{ humanSize(migrationPlan.unknownSummary.bytes) }} · 需要你确认</span>
+            </div>
+          </div>
+        </div>
+
+        <ul v-if="migrationPlan.unknownSummary.entries" class="mig-unknown">
+          <li v-for="u in migrationPlan.unknown" :key="u.relative"><span>{{ u.relative }}</span><span>{{ u.files }} 个文件 · {{ humanSize(u.bytes) }}</span></li>
+          <li v-if="migrationPlan.unknownSummary.entries > migrationPlan.unknown.length" class="mig-more">另有 {{ migrationPlan.unknownSummary.entries - migrationPlan.unknown.length }} 项未显示</li>
+        </ul>
+
+        <div class="mig-space">
+          <span>必复制 {{ humanSize(migrationPlan.totals.includeBytes) }}</span>
+          <span>预计需要 {{ humanSize(migSelectedBytes()) }}</span>
+          <span>目标可用 {{ humanSize(migrationPlan.target.freeBytes) }}</span>
+        </div>
+
+        <div v-if="migrationPlan.warnings.length" class="mig-warn">
+          <p v-for="w in migrationPlan.warnings" :key="w">· {{ w }}</p>
+        </div>
+        <div v-if="migrationPlan.blockers.length" class="mig-block">
+          <p v-for="b in migrationPlan.blockers" :key="b">✕ {{ b }}</p>
+        </div>
+
+        <label class="mig-auto">
+          <input type="checkbox" v-model="migrationAutoSwitch" />
+          <span>复制并校验完成后自动切换目录（不勾则停在「副本已就绪」）</span>
+        </label>
+
+        <div class="mig-modal-actions">
+          <button class="ghost" @click="migrationShowPlan = false">取消</button>
+          <button class="launch" :disabled="!migrationPlan.canProceed || migrationBusy" @click="startMigration">{{ migrationBusy ? "启动中…" : "开始复制" }}</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { settingsTab, config, configDirty, account, nameInput, gameDir, gameDirIsDefault, doLoginOffline, saveConfig, openModsDir, openSavesDir, go, showToast, inspectGameDir, switchGameDir, openGameDir } from "../launcher";
+import {
+  settingsTab, config, configDirty, account, nameInput, gameDir, gameDirIsDefault,
+  doLoginOffline, saveConfig, openModsDir, openSavesDir, go, showToast,
+  inspectGameDir, switchGameDir, openGameDir, humanSize,
+  migrationTask, migrationPlan, migrationSelection, migrationAutoSwitch, migrationBusy,
+  migrationShowPlan, migrationDiscardConfirm, migrationPhaseText,
+  pickMigrationTarget, startMigration, cancelMigration, resumeMigration, applyMigration, discardMigration,
+} from "../launcher";
 
-import { ref } from "vue";
+import { computed, ref } from "vue";
+
+const migrationRunning = computed(
+  () => !!migrationTask.value && (migrationTask.value.phase === "copying" || migrationTask.value.phase === "verifying"),
+);
+
+function migCategoryChecked(c: { key: string; required: boolean }) {
+  if (c.required) return true;
+  if (c.key === "logs") return migrationSelection.value.logs;
+  if (c.key === "runtime") return migrationSelection.value.runtime;
+  return false;
+}
+
+function toggleCategory(c: { key: string; required: boolean }) {
+  if (c.required) return;
+  if (c.key === "logs") migrationSelection.value.logs = !migrationSelection.value.logs;
+  if (c.key === "runtime") migrationSelection.value.runtime = !migrationSelection.value.runtime;
+}
+
+function migSelectedBytes() {
+  const plan = migrationPlan.value;
+  if (!plan) return 0;
+  let total = plan.totals.requiredBytes;
+  if (migrationSelection.value.logs) total += Math.round(plan.totals.logsBytes * 1.05);
+  if (migrationSelection.value.runtime) total += Math.round(plan.totals.runtimeBytes * 1.05);
+  if (migrationSelection.value.unknown) total += plan.totals.unknownBytes;
+  return total;
+}
 
 const switchingDir = ref(false);
 
@@ -268,4 +397,49 @@ const tabs: { label: string; value: typeof settingsTab.value }[] = [
 .save-btn:disabled { opacity: .55; cursor: default; }
 .tag-inline { font-size: 10px; font-weight: 500; color: #7db36a; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; margin-left: 6px; vertical-align: 1px; }
 .num { width: 90px; }
+
+/* 迁移 */
+.mig-title { margin-top: 26px; }
+.mig-task { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px; }
+.mig-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.mig-phase { font-size: var(--fs-13); font-weight: 600; }
+.mig-phase.ready { color: #e8c98a; }
+.mig-phase.completed { color: #7db36a; }
+.mig-phase.failed { color: var(--danger); }
+.mig-count { font-size: var(--fs-11); color: var(--muted); flex: none; }
+.mig-bar { height: 6px; background: var(--panel-2); border-radius: 999px; overflow: hidden; margin: 10px 0; }
+.mig-bar i { display: block; height: 100%; background: #6ea8fe; transition: width 0.25s ease; }
+.mig-meta { display: flex; gap: 8px; font-size: var(--fs-11); color: var(--muted); }
+.mig-meta .path { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mig-current { margin-top: 6px; font-size: var(--fs-11); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mig-error { margin-top: 8px; font-size: var(--fs-12); color: var(--danger); word-break: break-all; }
+.mig-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.mig-actions .danger { color: var(--danger); }
+.mig-note { margin-top: 10px; font-size: var(--fs-11); color: var(--muted); line-height: 1.6; }
+.mig-empty { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px; font-size: var(--fs-12); color: var(--muted); }
+.mig-sub { font-size: var(--fs-11); color: var(--muted); margin: -6px 0 14px; word-break: break-all; }
+.mig-cats { display: flex; flex-direction: column; gap: 10px; }
+.mig-cat { display: flex; gap: 10px; align-items: flex-start; }
+.mig-check { width: 18px; height: 18px; flex: none; margin-top: 2px; border: 1px solid var(--line); border-radius: 5px; display: grid; place-items: center; cursor: pointer; color: #0d1117; }
+.mig-check.on { background: #7db36a; border-color: #7db36a; }
+.mig-check.fixed { cursor: default; }
+.mig-check svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 3; }
+.mig-cat-main { min-width: 0; }
+.mig-cat-name { display: block; font-size: var(--fs-13); }
+.mig-cat-meta { display: block; font-size: var(--fs-11); color: var(--muted); margin-top: 2px; }
+.mig-unknown { margin: 10px 0 0; padding: 8px 10px; list-style: none; background: var(--panel-2); border-radius: 8px; max-height: 160px; overflow-y: auto; font-size: var(--fs-11); color: var(--muted); }
+.mig-unknown li { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; }
+.mig-unknown li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mig-more { color: var(--muted); opacity: 0.8; }
+.mig-space { display: flex; flex-wrap: wrap; gap: 16px; font-size: var(--fs-12); color: var(--muted); margin-top: 14px; }
+.mig-warn { margin-top: 10px; font-size: var(--fs-11); color: #e8c98a; line-height: 1.6; }
+.mig-warn p, .mig-block p { margin: 2px 0; }
+.mig-block { margin-top: 10px; font-size: var(--fs-11); color: var(--danger); line-height: 1.6; }
+.mig-auto { display: flex; gap: 8px; align-items: flex-start; margin-top: 16px; font-size: var(--fs-12); color: var(--muted); line-height: 1.5; }
+.mig-modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+.modal { position: fixed; inset: 0; z-index: 60; }
+.modal-backdrop { position: absolute; inset: 0; background: rgba(5, 7, 9, 0.68); }
+.modal-card { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 580px; max-height: 82vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-16); padding: 24px; box-shadow: 0 30px 90px rgba(0, 0, 0, 0.55); }
+.modal-close { position: absolute; right: 14px; top: 14px; width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); background: var(--panel); cursor: pointer; font-size: 16px; line-height: 1; }
+.modal-close:hover { color: var(--text); }
 </style>
