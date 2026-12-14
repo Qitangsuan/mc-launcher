@@ -11,7 +11,7 @@
 |---|---|
 | 版本安装（正式版 / 快照分类、实时进度） | ✅ |
 | 启动游戏（完整参数拼接、rules 过滤） | ✅ |
-| Fabric / Quilt 加载器 | ✅ Fabric |
+| Fabric / Quilt 加载器 | ✅ |
 | Forge / NeoForge | ✅ |
 | 离线登录（UUID 与 Java `nameUUIDFromBytes` 逐字节一致） | ✅ |
 | 多账号管理（切换 / 删除） | ✅ |
