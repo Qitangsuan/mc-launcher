@@ -20,8 +20,9 @@
 
 ### 已知缺口
 
-- 1.12.2 及更老的版本用 legacy assets，需要映射到 `assets/virtual/legacy/`，
-  没做 → 能启动但没声音没材质
+- 无。legacy 资源映射已实现（`core/prepare.rs` 的 `build_legacy_assets`）：
+  1.6 之前复制到 `<gameDir>/resources/`，1.7~1.12 复制到 `assets/virtual/<id>/`，
+  按 index 里的原始路径名落地、增量跳过；三种布局都有单测。
 
 ## 已完成
 
