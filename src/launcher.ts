@@ -309,6 +309,11 @@ export function go(p: PageKey) {
 export function openSettings(tab: SettingsTab) {
   settingsTab.value = tab;
   page.value = "settings";
+  // 自动切换迁移改的是配置文件，进游戏目录页时重读一次，避免界面停在旧路径
+  if (tab === "dir") {
+    void loadConfig();
+    void loadVersions();
+  }
 }
 export function toggleRail() {
   railCollapsed.value = !railCollapsed.value;
@@ -1346,6 +1351,19 @@ export function migrationPhaseText(task: MigrationTask): string {
   }
 }
 
+/// 迁移完成后重读配置与版本列表：自动切换改的是 config.json，界面状态不会自己更新
+export async function refreshAfterMigration() {
+  try {
+    await loadConfig();
+    await loadVersions();
+    await refreshVersionContent();
+    showToast("迁移完成，已切换到新目录");
+    pushLog("迁移完成，游戏目录已更新：" + (config.value.gameDir || "%APPDATA%\\.minecraft"));
+  } catch (e) {
+    pushLog("迁移后刷新失败: " + String(e));
+  }
+}
+
 export async function refreshMigrationStatus() {
   if (!isTauri) return;
   try {
@@ -1361,7 +1379,12 @@ export async function pickMigrationTarget() {
   try {
     const { open } = await import("@tauri-apps/plugin-dialog");
     const picked = await open({ directory: true, multiple: false, title: "选择新的游戏目录（空目录或尚不存在）" });
-    if (!picked || typeof picked !== "string") return;
+    // 对话框偶尔会返回 null（取消）或数组，写条日志，别让「点了没反应」变成玄学
+    if (!picked || typeof picked !== "string") {
+      pushLog("选择迁移目标：没有拿到路径（返回值 " + JSON.stringify(picked) + "）");
+      return;
+    }
+    pushLog("已选择迁移目标：" + picked);
     await planMigration(picked);
   } catch (e) {
     pushLog("选择目录失败: " + String(e));
@@ -1375,6 +1398,7 @@ export async function planMigration(target: string) {
     const { invoke } = await import("@tauri-apps/api/core");
     migrationPlan.value = await invoke<MigrationPlan>("plan_game_migration", { target });
     migrationShowPlan.value = true;
+    pushLog("迁移计划已生成：可以开始=" + migrationPlan.value.canProceed + "，目标 " + migrationPlan.value.targetDir);
   } catch (e) {
     pushLog("生成迁移计划失败: " + String(e));
     showToast("生成迁移计划失败，看日志");
@@ -1467,6 +1491,8 @@ export async function initLauncher() {
       const { listen } = await import("@tauri-apps/api/event");
       await listen<MigrationTask>("migration-progress", (e) => {
         migrationTask.value = e.payload;
+        // 勾了自动切换时，后端切完目录只改配置文件，前端得自己重读，否则界面还显示旧路径
+        if (e.payload.phase === "completed") void refreshAfterMigration();
       });
       await listen<DownloadProgress>("download-progress", (e) => {
         progress.value = e.payload;
