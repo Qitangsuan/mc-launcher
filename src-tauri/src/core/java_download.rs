@@ -29,7 +29,7 @@ pub async fn ensure_java(app: &AppHandle, major: u32) -> Result<JavaInfo, String
     }
 
     let url = ADOPTIUM_URL.replace("{major}", &major.to_string());
-    let runtime_root = paths::launcher_dir().join("runtime");
+    let runtime_root = paths::runtime_dir();
     std::fs::create_dir_all(&runtime_root).map_err(|e| format!("创建运行时目录失败: {e}"))?;
 
     let stage = format!("下载 Java {major}");

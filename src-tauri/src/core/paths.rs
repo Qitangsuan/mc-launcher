@@ -34,6 +34,68 @@ pub fn launcher_dir() -> PathBuf {
     }
 }
 
+/// 给 Java 8 用的根基目录：launcher_dir 含非 ASCII 时退到 \ProgramData。
+///
+/// Java 8 的 JVM 在含非 ASCII 的路径下加载不了原生库（`java.library.path`
+/// 走 ANSI 编码，zip.dll 报 no zip），`-javaagent` 的 jar 路径同样会
+/// ClassNotFoundException（authlib-injector 的 Premain 找不到）。
+/// 运行时和供 javaagent 用的 jar 都放这个纯 ASCII 目录下。
+/// 用户名本身是 ASCII 的机器不受影响，直接沿用 launcher_dir。
+pub fn ascii_safe_base() -> PathBuf {
+    let base = launcher_dir();
+    if base.to_string_lossy().is_ascii() {
+        return base;
+    }
+    let program_data = std::env::var_os("ProgramData")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+    program_data.join("mc-launcher")
+}
+
+/// 启动器下载的 Java 运行时根目录（ASCII 安全路径）。
+pub fn runtime_dir() -> PathBuf {
+    ascii_safe_base().join("runtime")
+}
+
+/// 供 Java 8 `-javaagent` 使用的 jar 缓存目录（ASCII 安全路径）。
+pub fn authlib_cache_dir() -> PathBuf {
+    ascii_safe_base().join("cache")
+}
+
+/// 给 Java 8 的游戏目录联接：game_dir 含非 ASCII 时，在 ascii_safe_base 下建
+/// `game` junction 指向它并返回 junction 路径；纯 ASCII 直接原样返回。
+///
+/// Java 8 的 classpath 同样走 ANSI 编码，jar 在中文路径下会「找不到主类」。
+pub fn ensure_ascii_game_link(game_dir: &std::path::Path) -> Result<PathBuf, String> {
+    if game_dir.to_string_lossy().is_ascii() {
+        return Ok(game_dir.to_path_buf());
+    }
+    let link = ascii_safe_base().join("game");
+    let want = std::fs::canonicalize(game_dir).ok();
+    if link.exists() {
+        let have = std::fs::canonicalize(&link).ok();
+        if want.is_some() && have == want {
+            return Ok(link);
+        }
+        // 指向别处了：删掉重连（remove_dir 对 junction 只删链接本身）
+        let _ = std::fs::remove_dir(&link);
+    }
+    if let Some(parent) = link.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("创建联接父目录失败: {e}"))?;
+    }
+    // mklink /J 普通用户可以执行，不需要管理员
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&link)
+        .arg(game_dir)
+        .status()
+        .map_err(|e| format!("创建游戏目录联接失败: {e}"))?;
+    if !status.success() {
+        return Err("创建游戏目录联接失败（mklink /J 返回失败）".into());
+    }
+    Ok(link)
+}
+
 /// 版本 JSON 所在目录
 pub fn version_json_path(game_dir: &std::path::Path, id: &str) -> PathBuf {
     game_dir.join("versions").join(id).join(format!("{id}.json"))
