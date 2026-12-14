@@ -288,3 +288,91 @@ pub fn build_legacy_assets(
 
     Ok(Some(target))
 }
+
+#[cfg(test)]
+mod legacy_tests {
+    use super::*;
+    use serde_json::json;
+    use std::fs;
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("mc-launcher-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn detect_layout_reads_flags_and_prefers_map_to_resources() {
+        assert_eq!(detect_layout(&json!({ "virtual": true })), AssetLayout::Virtual);
+        assert_eq!(
+            detect_layout(&json!({ "map_to_resources": true })),
+            AssetLayout::MapToResources
+        );
+        assert_eq!(detect_layout(&json!({})), AssetLayout::Direct);
+        // 两个标记同时出现时按 1.6 之前的更老布局处理
+        assert_eq!(
+            detect_layout(&json!({ "virtual": true, "map_to_resources": true })),
+            AssetLayout::MapToResources
+        );
+    }
+
+    #[test]
+    fn build_legacy_assets_copies_by_original_name_and_skips_missing() {
+        let root = temp_root("legacy-virtual");
+        let assets = root.join("assets");
+        let work = root.join("work");
+        let hash = "abcdef0123456789abcdef0123456789abcdef01";
+        let sub = &hash[0..2];
+        fs::create_dir_all(assets.join("objects").join(sub)).unwrap();
+        fs::write(assets.join("objects").join(sub).join(hash), b"data").unwrap();
+
+        let index = json!({
+            "virtual": true,
+            "objects": {
+                "minecraft/lang/zh_cn.lang": { "hash": hash, "size": 4 },
+                "missing.txt": { "hash": "ff00000000000000000000000000000000000000", "size": 1 },
+                "no_hash": { "size": 1 }
+            }
+        });
+
+        let target = build_legacy_assets(&index, &assets, &work, "legacy")
+            .unwrap()
+            .expect("virtual 布局应返回目标目录");
+        assert_eq!(target, assets.join("virtual").join("legacy"));
+        assert!(target.join("minecraft/lang/zh_cn.lang").exists());
+        // 对象还没下载的跳过，不能报错也不能造空文件
+        assert!(!target.join("missing.txt").exists());
+
+        // 第二次调用走增量跳过，结果不变
+        let again = build_legacy_assets(&index, &assets, &work, "legacy").unwrap().unwrap();
+        assert_eq!(again, target);
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn build_legacy_assets_maps_into_resources_for_pre_1_6() {
+        let root = temp_root("legacy-map");
+        let assets = root.join("assets");
+        let work = root.join("work");
+        fs::create_dir_all(&assets).unwrap();
+        fs::create_dir_all(&work).unwrap();
+
+        let index = json!({ "map_to_resources": true, "objects": {} });
+        let target = build_legacy_assets(&index, &assets, &work, "pre-1.6")
+            .unwrap()
+            .expect("map_to_resources 应返回 resources 目录");
+        assert_eq!(target, work.join("resources"));
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn build_legacy_assets_direct_layout_returns_none() {
+        let root = temp_root("legacy-direct");
+        let target = build_legacy_assets(&json!({}), &root, &root, "modern").unwrap();
+        assert!(target.is_none());
+        fs::remove_dir_all(&root).unwrap();
+    }
+}
