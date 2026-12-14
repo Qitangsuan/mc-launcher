@@ -68,11 +68,10 @@ pub async fn latest() -> Result<InjectorInfo, String> {
     Err(last_err)
 }
 
-/// jar 的缓存路径：`<launcher_dir>/cache/authlib-injector.jar`
+/// jar 的缓存路径：<launcher_dir>/cache/authlib-injector.jar
+/// （launcher_dir 含非 ASCII 时走 ProgramData 下的 ASCII 路径，见 paths::ascii_safe_base）
 fn jar_path() -> PathBuf {
-    crate::core::paths::launcher_dir()
-        .join("cache")
-        .join("authlib-injector.jar")
+    crate::core::paths::authlib_cache_dir().join("authlib-injector.jar")
 }
 
 /// 确保 jar 存在（已存在就直接用，不重复下载）

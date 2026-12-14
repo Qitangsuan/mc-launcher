@@ -128,7 +128,7 @@ fn scan_all() -> Vec<JavaInfo> {
     }
 
     // 本启动器自己下载的运行时
-    let our_runtime = crate::core::paths::launcher_dir().join("runtime");
+    let our_runtime = crate::core::paths::runtime_dir();
     collect_java_under(&our_runtime, &mut candidates, 0, 4);
 
     let mut seen = std::collections::HashSet::new();

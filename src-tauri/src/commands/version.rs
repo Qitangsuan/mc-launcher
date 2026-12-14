@@ -446,6 +446,18 @@ pub async fn launch_game(
     paths::validate_id(&version_id)?;
     let game_dir = paths::game_dir();
     let version = version::load_resolved(&game_dir, &version_id)?;
+    // Java 8 的 classpath/native 路径在含非 ASCII 的路径下会失效（ANSI 编码坑），
+    // 游戏目录在中文用户名下时用 ASCII junction 指向它，后面的下载/参数都用 junction 路径。
+    let required_java = version
+        .java_version
+        .as_ref()
+        .and_then(|j| j.major_version)
+        .unwrap_or(8);
+    let game_dir = if required_java <= 8 {
+        crate::core::paths::ensure_ascii_game_link(&game_dir)?
+    } else {
+        game_dir
+    };
     let (lib_summary, asset_summary, game_assets_dir) =
         ensure_files(&app, &game_dir, &version_id, &version).await?;
     let features: HashMap<String, bool> = HashMap::new();
