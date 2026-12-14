@@ -113,8 +113,20 @@ export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in
 
 /* ── 页面路由（不引 vue-router） ── */
 export type PageKey = "home" | "library" | "resourcepacks" | "install" | "mods" | "settings";
-export type SettingsTab = "account" | "dir" | "launch" | "download" | "about";
-export const page = ref<PageKey>("home");
+export type SettingsTab = "account" | "dir" | "launch" | "download" | "appearance" | "about";
+/** 调试用：?page=library 可直接落到某一屏，不影响正常运行 */
+function initialPage(): PageKey {
+  try {
+    const q = new URLSearchParams(location.search).get("page");
+    const ok: PageKey[] = ["home", "library", "resourcepacks", "install", "mods", "settings"];
+    if (q && (ok as string[]).includes(q)) return q as PageKey;
+  } catch {
+    /* 取不到就用默认 */
+  }
+  return "home";
+}
+
+export const page = ref<PageKey>(initialPage());
 export const settingsTab = ref<SettingsTab>("account");
 export const railCollapsed = ref(false);
 
@@ -390,6 +402,97 @@ export async function loginAuthlib(
   }
 }
 
+/* ── 微软正版登录（Device Code Flow） ── */
+export interface DeviceCodeInfo {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  interval: number;
+}
+
+/// 微软登录的界面状态：等待授权时把 user_code 和地址显示出来
+export const msLogin = ref({
+  busy: false,
+  userCode: "",
+  verificationUri: "",
+  message: "",
+});
+
+export async function saveMicrosoftClientId(id: string): Promise<{ ok: boolean; message: string }> {
+  if (!isTauri) return { ok: false, message: "只能在桌面应用里保存" };
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("set_client_id", { clientId: id.trim() });
+    config.value.microsoftClientId = id.trim();
+    configSaved.value.microsoftClientId = id.trim();
+    pushLog("已保存微软 client_id");
+    return { ok: true, message: "已保存" };
+  } catch (e) {
+    const message = String(e).replace(/^Error:\s*/, "");
+    pushLog("保存 client_id 失败: " + message);
+    return { ok: false, message };
+  }
+}
+
+/// 完整登录：请求设备码 → 打开浏览器 → 轮询直到用户在浏览器里完成授权
+export async function loginMicrosoft(): Promise<void> {
+  if (!isTauri) {
+    showToast("只能在桌面应用里登录微软账号");
+    return;
+  }
+  if (!config.value.microsoftClientId.trim()) {
+    showToast("先填 Azure client_id");
+    return;
+  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  msLogin.value = { busy: true, userCode: "", verificationUri: "", message: "" };
+  try {
+    const info = await invoke<DeviceCodeInfo>("ms_request_code");
+    msLogin.value.userCode = info.userCode;
+    msLogin.value.verificationUri = info.verificationUri;
+    msLogin.value.message = "在浏览器里输入代码完成授权";
+    pushLog("微软登录：在 " + info.verificationUri + " 输入 " + info.userCode);
+    try {
+      await invoke("open_url", { url: info.verificationUri });
+    } catch {
+      /* 打不开浏览器也不影响轮询，界面里有代码可手动输 */
+    }
+    const acc = await invoke<Account>("ms_complete_login", {
+      deviceCode: info.deviceCode,
+      interval: info.interval,
+      expiresIn: info.expiresIn,
+    });
+    await loadAccounts();
+    msLogin.value.message = "已登录：" + acc.username;
+    pushLog("微软登录成功：" + acc.username);
+    showToast("已登录 " + acc.username);
+  } catch (e) {
+    const message = String(e).replace(/^Error:\s*/, "");
+    msLogin.value.message = message;
+    pushLog("微软登录失败: " + message);
+  } finally {
+    msLogin.value.busy = false;
+  }
+}
+
+/// 启动前续期：微软 token 有效期短，过期就必须重新登录
+export async function refreshMicrosoftToken(): Promise<boolean> {
+  if (!isTauri) return false;
+  const current = account.value;
+  if (!current || current.kind !== "microsoft") return false;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke<Account>("ms_refresh");
+    await loadAccounts();
+    pushLog("已刷新微软登录令牌");
+    return true;
+  } catch (e) {
+    pushLog("刷新微软令牌失败（可能已过期，重新登录一次）: " + String(e));
+    return false;
+  }
+}
+
 export async function doLoginOffline() {
   const name = nameInput.value.trim();
   if (!isTauri) {
@@ -484,7 +587,13 @@ export function selectVersion(id: string) {
   modUpdates.value = [];
   modrinthHits.value = [];
   detailMod.value = null;
-  if (!isTauri) return;
+  if (!isTauri) {
+    // 浏览器预览：清空后要立刻补回演示数据，否则切版本就是一片空白
+    mods.value = MOCK_MODS;
+    worlds.value = MOCK_WORLDS;
+    resourcePacks.value = MOCK_RPS;
+    return;
+  }
   void loadMods(batch);
   void loadWorlds(batch);
   void loadResourcePacks(batch);
@@ -500,7 +609,13 @@ export function refreshVersionContent() {
   modUpdates.value = [];
   modrinthHits.value = [];
   detailMod.value = null;
-  if (!isTauri) return;
+  if (!isTauri) {
+    // 浏览器预览：清空后要立刻补回演示数据，否则切版本就是一片空白
+    mods.value = MOCK_MODS;
+    worlds.value = MOCK_WORLDS;
+    resourcePacks.value = MOCK_RPS;
+    return;
+  }
   void loadMods(batch);
   void loadWorlds(batch);
   void loadResourcePacks(batch);
@@ -818,6 +933,8 @@ export async function launch(server?: string) {
   try {
     if (isTauri) {
       const { invoke } = await import("@tauri-apps/api/core");
+      // 微软 token 有效期短，启动前续一次；失效不阻断，游戏会用旧 token 被踢
+      if (account.value?.kind === "microsoft") await refreshMicrosoftToken();
       const report = await invoke<{
         javaPath: string;
         javaMajor: number;
