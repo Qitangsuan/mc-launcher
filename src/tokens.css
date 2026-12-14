@@ -1,3 +1,9 @@
+/* 变量源文件 · 不参与构建
+ *
+ * 真正生效的是 public/themes/{night,glass,voxel}.css 三份（运行时由 theme.ts 换 <link>）。
+ * 这里只作变量清单参考，改这里不会改变界面；要改主题变量请改那三份。
+ * 2026-12-14 注明：曾两次出现「改了 tokens.css 没反应」的误会。
+ */
 :root{
   --bg:#0e1013;
   --bg-soft:#111418;
@@ -20,12 +26,13 @@
   --danger:#e57373;
   --font:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",system-ui,sans-serif;
   --mono:"Cascadia Code","Consolas","Courier New",monospace;
-  --fs-11:11px;
+  /* 紧凑界面统一到 12 / 14 / 16 / 22px；68px 保留给首页版本号展示 */
+  --fs-11:12px;
   --fs-12:12px;
-  --fs-13:13px;
+  --fs-13:12px;
   --fs-14:14px;
   --fs-16:16px;
-  --fs-17:17px;
+  --fs-17:16px;
   --fs-22:22px;
   --fs-68:68px;
   --r-8:8px;
