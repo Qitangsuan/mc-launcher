@@ -40,6 +40,16 @@ pub async fn request_device_code(client_id: &str) -> Result<DeviceCodeInfo, Stri
     let status = resp.status();
     if !status.is_success() {
         let body = resp.text().await.unwrap_or_default();
+        // 这两个配置问题最常见，直接说人话，别让用户去搜 AADSTS 错误码
+        if body.contains("AADSTS70002") || body.contains("invalid_client") {
+            return Err(
+                "Azure 应用还没开「公共客户端流」：Azure 门户 → 应用注册 → 你的应用 → 身份验证 → 最下面「允许公共客户端流」设为「是」，保存后回来重试。"
+                    .into(),
+            );
+        }
+        if body.contains("AADSTS700016") {
+            return Err("client_id 填错了：这个 ID 在 Azure 里找不到对应应用，回去核对「概述」页的应用程序(客户端) ID。".into());
+        }
         return Err(format!(
             "请求设备码失败 HTTP {status}：{}",
             shorten(&body)
@@ -244,9 +254,17 @@ async fn minecraft_login(
 
     let token = str_field(&value, "access_token");
     if token.is_empty() {
+        let raw = value.to_string();
+        // 新注册的 Azure 应用要先过 Mojang 的 App ID 审核，审核前 login_with_xbox 一律 403
+        if status == reqwest::StatusCode::FORBIDDEN && raw.contains("Invalid app registration") {
+            return Err(
+                "Minecraft 拒绝了这次登录：这个 Azure 应用还没通过 Mojang 的 App ID 审核。审核前新应用一律返回 403 Invalid app registration（Xbox Live 和 XSTS 都会过，卡在最后一步）。去 https://aka.ms/mce-reviewappid 提交：客户端 ID、应用名、项目链接、简短说明。审核要几天到几周，通过后就能登录。"
+                    .into(),
+            );
+        }
         return Err(format!(
             "Minecraft 登录失败 HTTP {status}：{}",
-            shorten(&value.to_string())
+            shorten(&raw)
         ));
     }
     Ok(token)
