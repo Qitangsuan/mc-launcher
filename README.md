@@ -33,7 +33,11 @@
 
 ## 截图
 
-> 待补充
+三套主题，设置 → 外观 里切换，退出重开保持：
+
+| 深空营地（默认） | 晨雾 | 方块纪元 |
+|---|---|---|
+| ![深空营地](docs/screenshots/night-home.jpg) | ![晨雾](docs/screenshots/glass-home.jpg) | ![方块纪元](docs/screenshots/voxel-home.jpg) |
 
 ## 安装
 
