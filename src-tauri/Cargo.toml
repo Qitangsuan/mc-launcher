@@ -19,7 +19,9 @@ tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.12", features = ["json", "stream", "rustls-tls"], default-features = false }
 sha1 = "0.10"
 regex = "1"
-zip = "2"
+# 显式关闭 xz 特性：它引入 C 库 lzma-sys，会把构建机绝对路径写进二进制；
+# zip 读写实际只用 deflate，lzma-rs（纯 Rust 解码）保留兜底。
+zip = { version = "2", default-features = false, features = ["aes-crypto", "bzip2", "deflate64", "deflate", "lzma", "time", "zstd"] }
 uuid = { version = "1", features = ["v3"] }
 thiserror = "2"
 futures = "0.3"
