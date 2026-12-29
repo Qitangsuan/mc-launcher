@@ -37,9 +37,7 @@ pub fn launcher_dir() -> PathBuf {
 /// 给 Java 8 用的根基目录：launcher_dir 含非 ASCII 时退到 \ProgramData。
 ///
 /// Java 8 的 JVM 在含非 ASCII 的路径下加载不了原生库（`java.library.path`
-/// 走 ANSI 编码，zip.dll 报 no zip），`-javaagent` 的 jar 路径同样会
-/// ClassNotFoundException（authlib-injector 的 Premain 找不到）。
-/// 运行时和供 javaagent 用的 jar 都放这个纯 ASCII 目录下。
+/// 走 ANSI 编码，zip.dll 报 no zip）。下载的 Java 运行时放在这个纯 ASCII 目录下。
 /// 用户名本身是 ASCII 的机器不受影响，直接沿用 launcher_dir。
 pub fn ascii_safe_base() -> PathBuf {
     let base = launcher_dir();
@@ -55,11 +53,6 @@ pub fn ascii_safe_base() -> PathBuf {
 /// 启动器下载的 Java 运行时根目录（ASCII 安全路径）。
 pub fn runtime_dir() -> PathBuf {
     ascii_safe_base().join("runtime")
-}
-
-/// 供 Java 8 `-javaagent` 使用的 jar 缓存目录（ASCII 安全路径）。
-pub fn authlib_cache_dir() -> PathBuf {
-    ascii_safe_base().join("cache")
 }
 
 /// 给 Java 8 的游戏目录联接：game_dir 含非 ASCII 时，在 ascii_safe_base 下建
@@ -148,19 +141,88 @@ pub fn open_in_explorer(dir: &std::path::Path) -> Result<(), String> {
 
 /// 会参与路径拼接的标识符（版本 id、loader 版本号）必须先过这关，
 /// 否则 `..\..\..\Users\Public\x` 这类值能让安装写到游戏目录之外。
+///
+/// 允许标识符内部出现 ASCII 空格：HMCL 等第三方启动器会把版本目录命名成
+/// `26.4-Fabric 0.20.1` 这种带空格的形式，空格本身不构成路径穿越。
+/// 首尾空白和末尾的点仍然拒绝——Windows 会悄悄去掉目录名末尾的空格/点，
+/// 让校验用的名字和实际落盘的名字对不上。
 pub fn validate_id(id: &str) -> Result<(), String> {
     let trimmed = id.trim();
     if trimmed.is_empty() {
         return Err("版本标识不能为空".into());
     }
+    if id != trimmed {
+        return Err(format!("版本标识含非法字符: {id}"));
+    }
     if trimmed == "." || trimmed == ".." {
         return Err(format!("版本标识不合法: {id}"));
     }
+    if trimmed.ends_with('.') {
+        return Err(format!("版本标识含非法字符: {id}"));
+    }
     if !trimmed
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+' | ' '))
     {
         return Err(format!("版本标识含非法字符: {id}"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_id;
+
+    #[test]
+    fn accepts_official_and_loader_ids() {
+        for id in [
+            "26.4",
+            "1.21.11",
+            "fabric-loader-0.20.1-26.4",
+            "26.2-Forge_54.0.0",
+            "26.2-NeoForge_21.1.1",
+            "quilt-loader-1.2.3",
+        ] {
+            assert!(validate_id(id).is_ok(), "{id} should be accepted");
+        }
+    }
+
+    #[test]
+    fn accepts_interior_spaces_from_third_party_launchers() {
+        // 本机真实版本名：HMCL 生成的 `26.4-Fabric 0.20.1`
+        assert!(validate_id("26.4-Fabric 0.20.1").is_ok());
+        assert!(validate_id("my version 1").is_ok());
+    }
+
+    #[test]
+    fn rejects_traversal_and_separators() {
+        for id in [
+            "..",
+            ".",
+            "../evil",
+            "..\\..\\evil",
+            "a/b",
+            "a\\b",
+            "a:b",
+            "a*b",
+            "a?b",
+            "a\"b",
+            "a<b",
+            "a>b",
+            "a|b",
+            "a\0b",
+            "a\nb",
+            "a\tb",
+            "中文版本",
+        ] {
+            assert!(validate_id(id).is_err(), "{id:?} should be rejected");
+        }
+    }
+
+    #[test]
+    fn rejects_empty_surrounding_whitespace_and_trailing_dot() {
+        for id in ["", "   ", " 26.4", "26.4 ", " 26.4 ", "26.4-Fabric 0.20.1 ", "abc."] {
+            assert!(validate_id(id).is_err(), "{id:?} should be rejected");
+        }
+    }
 }

@@ -433,7 +433,7 @@ fn extract_mcmod_info(text: &str) -> Option<JarMeta> {
 
 const MODRINTH_API: &str = "https://api.modrinth.com/v2";
 /// Modrinth 要求的 UA 格式：<项目名>/<版本> (联系方式或主页)
-const USER_AGENT: &str = "MCLauncher/0.1.0 (github.com/Qitangsuan/mc-launcher)";
+const USER_AGENT: &str = "Norite/0.1.0 (github.com/Qitangsuan/mc-launcher)";
 
 fn http_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()

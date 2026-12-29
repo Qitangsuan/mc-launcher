@@ -1,9 +1,17 @@
-# MC Launcher
+# Norite
 
-一个用 **Rust + Tauri 2 + Vue 3** 写的 Minecraft 启动器。
+一个用 **Rust + Tauri 2 + Vue 3** 写的 Minecraft: Java Edition 启动器（公开版）。
 
-启动链路自己实现（不依赖第三方启动器库）：版本 JSON 解析与 `inheritsFrom` 合并、
-`rules` 过滤、并发下载 + SHA1 校验、natives 解压、启动参数拼接、Java 运行时管理。
+启动链路自己实现（不依赖第三方启动器库）：版本 JSON 解析与 `inheritsFrom` 合并、`rules` 过滤、并发下载 + SHA1 校验、natives 解压、启动参数拼接、Java 运行时管理。
+
+> 独立第三方启动器，不是 Minecraft 官方产品，也未经 Mojang 或 Microsoft 认可或关联。
+> 公开版只支持用拥有 Minecraft: Java Edition 的 Microsoft 账号登录后启动，不提供离线登录或第三方身份认证（authlib-injector / 皮肤站）。
+>
+> 项目仓库与内部包名沿用 `mc-launcher`（`%APPDATA%\mc-launcher` 数据目录也保持不变，方便已有配置升级）；对外产品名为 **Norite**。
+
+## 截图
+
+![Norite 黑白渐变主题](docs/screenshots/mono-home.png)
 
 ## 功能
 
@@ -13,11 +21,10 @@
 | 启动游戏（完整参数拼接、rules 过滤） | ✅ |
 | Fabric / Quilt 加载器 | ✅ |
 | Forge / NeoForge | ✅ |
-| 离线登录（UUID 与 Java `nameUUIDFromBytes` 逐字节一致） | ✅ |
+| 微软账号登录（OAuth 2.0 Device Code Flow → Xbox Live → XSTS → Minecraft 档案，内置官方公开客户端 ID） | ✅ 需应用通过 Mojang AppID 审核（见下） |
 | 多账号管理（切换 / 删除） | ✅ |
 | Java 自动检测 + 自动下载（Adoptium Temurin） | ✅ |
 | 游戏日志接入界面 + 落盘 | ✅ |
-| 微软正版登录 | ⚠️ 代码完成，需自备 Azure `client_id`（见下） |
 | 下载断点续传（SHA1 命中跳过） | ✅ |
 | 下载失败重试（3 次指数退避） | ✅ |
 | 自定义游戏目录（预检 / 切换 / 恢复默认） | ✅ |
@@ -28,16 +35,16 @@
 | 存档管理（备份 / 跨版本复制 / 共享目录） | ✅ |
 | 资源包管理（导入 / 删除） | ✅ |
 | 服务器列表 + 一键进服 | ✅ |
-| 皮肤站认证（authlib-injector，设置里填地址） | ✅ |
-| 界面主题（深空营地 / 晨雾 / 方块纪元，设置里切换，退出保持） | ✅ |
+| 界面主题：黑白渐变单主题（炭黑侧栏 + 浅灰工作区） | ✅ |
 
-## 截图
+## 账号与正版验证
 
-三套主题，设置 → 外观 里切换，退出重开保持：
-
-| 深空营地（默认） | 晨雾 | 方块纪元 |
-|---|---|---|
-| ![深空营地](docs/screenshots/night-home.jpg) | ![晨雾](docs/screenshots/glass-home.jpg) | ![方块纪元](docs/screenshots/voxel-home.jpg) |
+- 登录走微软官方 OAuth 2.0 Device Code Flow：界面上显示验证地址（`https://www.microsoft.com/link`）与一次性代码，浏览器里完成授权。启动器不接触也不保存你的微软密码。
+- 授权后依次经过 Xbox Live、XSTS、`api.minecraftservices.com/authentication/login_with_xbox` 与 `/minecraft/profile`；只有拿到有效 Minecraft: Java Edition 档案才会保存账号并允许启动。没买 Java 版的账号会被明确拒绝。
+- 客户端 ID 是公开标识（不是密钥），已内置在程序中；用户不需要自己注册 Azure 应用或填写 client ID。
+- 账号与令牌保存在本机 `%APPDATA%\mc-launcher\account.json`，只用于本机启动游戏，不上传到本启动器项目的任何服务器。
+- **AppID 审核**：第三方启动器调用 Minecraft 服务前，Azure 应用需要通过 Mojang 的 App ID 审核（<https://aka.ms/mce-reviewappid>）。审核通过前登录会停在最后一步并返回 `403 Invalid app registration`，启动器会显示中文说明；审核通过后同一版本直接可用，无需更新。本项目的送审版本仅提供上述 Microsoft 正版登录这一条进游戏的路径。
+- 公开版不提供离线账号、皮肤站 / authlib-injector 或其他第三方认证登录，也不在启动参数中注入认证代理。旧的本地 `account.json` 若含离线或第三方账号，公开版不会展示或使用它们；首次保存账号前会在同目录留一份 `account.json.pre-public.bak` 备份。
 
 ## 安装
 
@@ -45,10 +52,9 @@
 
 从 Releases 下载安装包：
 
-- `MC Launcher_x.y.z_x64-setup.exe` —— NSIS 安装包（推荐）
-- `MC Launcher_x.y.z_x64_en-US.msi` —— MSI
+- `Norite_x.y.z_x64-setup.exe` —— NSIS 安装包
 
-安装包是 **per-machine** 模式，会装到 `C:\Program Files\MC Launcher\`。
+安装包是 **per-machine** 模式，会装到 `C:\Program Files\Norite\`。
 
 ### 从源码构建
 
@@ -77,47 +83,28 @@ pnpm tauri dev
 
 | 内容 | 路径 |
 |---|---|
-| 游戏本体 | `%APPDATA%\.minecraft` |
+| 游戏本体 | `%APPDATA%\.minecraft`（可在设置里改） |
 | 启动器配置 / 账号 / 自动下载的 Java | `%APPDATA%\mc-launcher` |
 | WebView2 缓存 | `%LOCALAPPDATA%\com.qitangsuan.mclauncher` |
-
-## 微软正版登录（默认隐藏）
-
-代码已完整实现（Device Code Flow → Xbox Live → XSTS → Minecraft Token → Profile，
-含 refresh token 续期与 XSTS 错误码翻译），但前端入口默认关闭：
-
-```ts
-// src/App.vue
-const MS_LOGIN_ENABLED = false;   // 改成 true 才显示入口
-```
-
-**为什么关掉**：注册 Azure 应用需要一个 Entra 目录，个人微软账号目前无法创建
-（微软已弃用「在目录外创建应用」）。
-
-要用的话，需要先拿到 `client_id`：
-
-1. 在 [Azure Portal](https://portal.azure.com) 注册应用
-2. 受支持的账户类型选「任何组织目录中的账户和个人 Microsoft 账户」
-3. 「身份验证」→ 允许公共客户端流 → 是
-4. 复制「应用程序(客户端) ID」，填进 `%APPDATA%\mc-launcher\config.json` 的
-   `microsoftClientId`，或把 `MS_LOGIN_ENABLED` 改成 `true` 后在界面里填
 
 ## 已知问题
 
 - **Windows 11 SmartScreen 隔离**：非系统目录里的新签名 exe 会被 SmartScreen
   用 AppContainer 沙箱运行，导致无法写 `%APPDATA%` 而崩溃。
   这是把程序装进 `Program Files` 的原因。
+- AppID 审核通过前，Microsoft 登录会在最后一步返回 `403 Invalid app registration`，此时无法进入游戏（界面会给出说明）。
 - 原版版本安装可以取消；不支持暂停（取消后重新安装会复用已下载缓存）。
 - 复制迁移第一版只支持「目标为空目录或不存在」，不支持合并 / 覆盖已有目录。
 - 迁移遇到符号链接或目录联接会直接阻止；迁移完成后原目录不会自动删除，
   两个目录之间也不会自动同步。
 - 迁移完成不等于新目录一定依赖旧环境：整合包硬编码绝对路径、自定义 JVM 参数、
   旧目录里的 Java runtime 都可能仍被引用，界面上有对应提示。
+- 本版未内置整合包导入、光影包管理与自动更新；需要这些功能请暂时使用其他启动器或从源码扩展。
 
 ## 项目结构
 
-```
-src/                      Vue 3 前端
+```text
+src/                      Vue 3 前端（单一黑白渐变主题 themes/mono）
 src-tauri/src/
   core/                   核心逻辑（与 Tauri 无关，可单独测试）
     version.rs            版本 JSON 解析、inheritsFrom 合并、rules 过滤
@@ -127,8 +114,8 @@ src-tauri/src/
     natives.rs            natives 解压
     java.rs / java_download.rs   Java 检测与下载
     fabric.rs / forge.rs  加载器安装
-    account.rs            账号存储、离线 UUID
-    microsoft.rs          微软登录
+    account.rs            账号存储（仅 Microsoft 正版账号）、启动前正版门槛
+    microsoft.rs          微软登录、令牌续期、内置 APP_CLIENT_ID
     migration.rs          迁移计划：文件分类、空间估算、目标预检
     migration_task.rs     迁移任务：后台复制、SHA-1 校验、发布、切换与恢复
   commands/               Tauri 命令
@@ -142,8 +129,7 @@ cd src-tauri
 cargo test
 ```
 
-覆盖 rules 过滤、classpath 组装、离线 UUID（与 Java 逐字节对齐）、
-版本号排序、assets 路径生成等纯函数。
+覆盖 rules 过滤、classpath 组装、版本号排序、assets 路径生成、账号过滤与启动门槛等纯函数。
 
 ## 许可证
 

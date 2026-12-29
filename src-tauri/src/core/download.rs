@@ -87,7 +87,7 @@ pub struct Downloader {
 impl Downloader {
     pub fn new(concurrency: usize) -> Self {
         let client = reqwest::Client::builder()
-            .user_agent("MCLauncher/0.1")
+        .user_agent("Norite/0.1")
             .timeout(std::time::Duration::from_secs(120))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());

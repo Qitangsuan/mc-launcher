@@ -1,6 +1,5 @@
 pub mod account;
 pub mod args;
-pub mod authlib;
 pub mod config;
 pub mod download;
 pub mod fabric;

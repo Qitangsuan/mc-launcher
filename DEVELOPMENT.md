@@ -1,5 +1,17 @@
 # 待办
 
+## 2026-12-24 公开版整改（黑白渐变单主题 + AppID 合规）
+
+- 目标：让启动器达到 Mojang AppID 审核口径并可公开发布。
+- 合规核心（Rust）：
+  - 公开版只允许「微软 OAuth 登录成功 + 拿到有效 Minecraft: Java Edition 档案」的账号启动；`launch_game` 在任何下载/解压/启动前调用 `account::launch_account()` 强制校验，不依赖前端隐藏入口。
+  - 移除离线登录 / 皮肤站命令（`login_offline`、`login_authlib`、`get_client_id`、`set_client_id`）、`core/authlib.rs`、`examples/authlib_login.rs`、`md5` 依赖以及启动时的 authlib-injector 注入；`get_account` / `get_accounts` 只暴露已验证 Microsoft 账号并重映射 `current`；首次保存前若旧 `account.json` 含离线/第三方记录会留 `account.json.pre-public.bak`。
+  - Microsoft 登录使用内置公开客户端 ID（`core/microsoft.rs` 的 `APP_CLIENT_ID`）。
+  - `config.json` 中旧字段 `microsoftClientId` / `authlibServer` 仅保留反序列化兼容，不再参与登录或启动。
+- 前端：三套主题（深空营地 / 晨雾 / 方块纪元）由单一黑白渐变主题 `themes/mono` 取代；移除离线/皮肤站/client_id 设置入口；保留既有非账号功能并补齐旧页面缺失的入口（切换/删除账号、删除版本确认、导入世界等）。
+- 说明：本轮为「最小公开版」，不新增后端功能（整合包导入、光影管理、自动更新等未内置）。
+- 品牌：2026-12-24 柒糖酸选定对外产品名 **Norite**（取代通用的 MC Launcher）；`tauri.conf.json` 的 `productName`/`mainBinaryName` 已改为 `Norite`/`norite`，安装包为 `Norite_0.1.0_x64-setup.exe`，安装目录 `C:\Program Files\Norite\`。内部包名、identifier `com.qitangsuan.mclauncher`、数据目录 `%APPDATA%\mc-launcher` 保持不变以兼容旧配置。
+
 ## 下载安装实测（2026-11-25 完成）
 
 用无 GUI 的 `examples/headless_install.rs` 实测（绕开本机 Session 限制）：
@@ -30,7 +42,7 @@
 - [x] 版本安装（正式版/快照分类 + 进度条）
 - [x] SHA1 校验 + 8 并发下载 + 已存在跳过
 - [x] 启动游戏（参数拼接、rules 过滤、inheritsFrom 合并、natives 解压）
-- [x] 离线登录（UUID 与 Java nameUUIDFromBytes 逐字节验证一致）
+- [ ] ~~离线登录（UUID 与 Java nameUUIDFromBytes 逐字节验证一致）~~（2026-12-24 公开版已移除）
 - [x] 多账号（切换 / 删除 / 旧单账号格式自动迁移）
 - [x] Java 自动下载（Adoptium Temurin JRE，按版本要求选）
 - [x] Fabric 支持
@@ -40,9 +52,9 @@
 - [x] 打包 exe / msi / nsis
 - [x] 自定义游戏目录（预检 / 切换 / 恢复默认，双目录同版本隔离已验收）
 - [x] 游戏数据复制迁移（计划 → 后台复制 → 全量 SHA-1 校验 → 发布 → 切换，含断点续传与安全清理）
-- [x] 皮肤站认证（设置 → 账号 → 皮肤，填 authlib-injector 地址后启动时注入）
-- [x] 三套界面主题（深空营地 / 晨雾 / 方块纪元），设置 → 外观切换，localStorage 记忆
-- [x] 三套 Shell 按需加载（defineAsyncComponent，主包 280 KB → 110 KB，带加载/失败界面）
+- [ ] ~~皮肤站认证（设置 → 账号 → 皮肤，填 authlib-injector 地址后启动时注入）~~（2026-12-24 公开版已移除）
+- [x] 2026-12-24 公开版：单一黑白渐变主题 `mono`（替代原三套主题）
+- [x] 2026-12-24 公开版：内置官方 Microsoft 客户端 ID，只允许已验证正版 Microsoft 账号启动
 
 ## Forge 踩过的坑（已修，留档）
 
@@ -96,11 +108,7 @@
 
 ## 搁置
 
-- [ ] 微软正版登录 —— 代码完成但微软政策封死个人账号
-  - 个人账号无 Entra 目录 → 不能注册应用
-  - M365 开发者计划审核不过
-  - 唯一正规路径是 Azure 免费账户绑国际信用卡
-  - 代码在 `core/microsoft.rs`，将来填 client_id 就能用
+- 微软正版登录（2026-12-24 更新：不再搁置）—— 已注册 Azure 应用并内置公开客户端 ID；当前等待 Mojang AppID 审核（提交记录见 `docs/2026-12-24-AppID审核提交记录.md`）。公开版已移除离线/第三方登录以符合审核口径。
 
 ## 2026-11-25 代码审查 + 测试补齐
 
@@ -165,5 +173,3 @@
 - **1.12.2 及更早的 legacy assets 未映射到 `assets/virtual/legacy/`** —— 能启动但没声音没材质
 - 暂不支持暂停；原版版本安装已支持取消
 - Quilt 只在 `manifest.rs` 里能被识别成 loader 类型，**没有安装实现**（README 那行写的是「Fabric / Quilt｜✅ Fabric」，别误读成 Quilt 也做了）
-
-

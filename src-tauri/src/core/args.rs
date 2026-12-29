@@ -163,7 +163,7 @@ pub fn game_vars(
     m.insert("user_properties".into(), "{}".into());
     m.insert("clientid".into(), String::new());
     m.insert("auth_xuid".into(), String::new());
-    m.insert("launcher_name".into(), "MCLauncher".into());
+    m.insert("launcher_name".into(), "Norite".into());
     m.insert("launcher_version".into(), "0.1.0".into());
     m
 }
@@ -176,7 +176,7 @@ pub fn jvm_vars(
 ) -> HashMap<String, String> {
     let mut m = HashMap::new();
     m.insert("natives_directory".into(), natives_dir.display().to_string());
-    m.insert("launcher_name".into(), "MCLauncher".into());
+    m.insert("launcher_name".into(), "Norite".into());
     m.insert("launcher_version".into(), "0.1.0".into());
     m.insert("classpath".into(), classpath.into());
     m.insert("classpath_separator".into(), ";".into());

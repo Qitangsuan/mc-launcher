@@ -36,7 +36,7 @@ pub async fn ensure_java(app: &AppHandle, major: u32) -> Result<JavaInfo, String
     emit(app, &stage, 0, 0);
 
     let client = reqwest::Client::builder()
-        .user_agent("MCLauncher/0.1")
+        .user_agent("Norite/0.1")
         .timeout(std::time::Duration::from_secs(900))
         .build()
         .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))?;

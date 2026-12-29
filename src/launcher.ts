@@ -6,11 +6,10 @@ import { ref, computed } from "vue";
 export interface VersionInfo { id: string; gameVersion: string; loader: string; javaMajor: number | null; }
 export interface RemoteVersion { id: string; type: string; releaseTime: string; }
 export interface DownloadProgress { stage: string; done: number; total: number; }
-export interface Account { username: string; uuid: string; accessToken: string; userType: string; kind: string; authServer?: string; }
+export interface Account { username: string; uuid: string; kind: string; }
 export interface AccountStore { accounts: Account[]; current: number; }
 export interface LoaderVersions { latest: string | null; recommended: string | null; all: string[]; }
 export interface LauncherConfig {
-  microsoftClientId: string;
   isolateVersions: boolean;
   maxMemoryMb: number | null;
   minMemoryMb: number | null;
@@ -18,7 +17,6 @@ export interface LauncherConfig {
   gameArgs: string;
   downloadSource: string;
   downloadConcurrency: number;
-  authlibServer: string;
   gameDir: string;
 }
 export interface ResourcePackInfo { fileName: string; displayName: string; sizeBytes: number; path: string; }
@@ -112,13 +110,13 @@ export interface MigrationTask {
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 /* ── 页面路由（不引 vue-router） ── */
-export type PageKey = "home" | "library" | "resourcepacks" | "install" | "mods" | "settings";
-export type SettingsTab = "account" | "dir" | "launch" | "download" | "appearance" | "about";
+export type PageKey = "home" | "versions" | "library" | "servers" | "resourcepacks" | "install" | "mods" | "settings";
+export type SettingsTab = "account" | "dir" | "launch" | "download" | "about";
 /** 调试用：?page=library 可直接落到某一屏，不影响正常运行 */
 function initialPage(): PageKey {
   try {
     const q = new URLSearchParams(location.search).get("page");
-    const ok: PageKey[] = ["home", "library", "resourcepacks", "install", "mods", "settings"];
+    const ok: PageKey[] = ["home", "versions", "library", "servers", "resourcepacks", "install", "mods", "settings"];
     if (q && (ok as string[]).includes(q)) return q as PageKey;
   } catch {
     /* 取不到就用默认 */
@@ -157,9 +155,7 @@ export const showLogs = ref(false);
 export const autoLogs = ref(true);
 export const toast = ref("");
 export const accountStore = ref<AccountStore>({ accounts: [], current: 0 });
-export const nameInput = ref("");
 export const config = ref<LauncherConfig>({
-  microsoftClientId: "",
   isolateVersions: true,
   maxMemoryMb: null,
   minMemoryMb: null,
@@ -167,12 +163,10 @@ export const config = ref<LauncherConfig>({
   gameArgs: "",
   downloadSource: "mirror",
   downloadConcurrency: 8,
-  authlibServer: "",
   gameDir: "",
 });
 export const configSaved = ref<LauncherConfig>({ ...config.value });
 export const gameRunning = ref(false);
-export const contentTab = ref<"mods" | "resourcepacks" | "worlds">("resourcepacks");
 export const resourcePacks = ref<ResourcePackInfo[]>([]);
 export const worlds = ref<WorldInfo[]>([]);
 export const contentLoading = ref(false);
@@ -193,7 +187,9 @@ export const migrationSelection = ref<MigrationSelection>({ logs: false, runtime
 export const migrationAutoSwitch = ref(false);
 export const migrationBusy = ref(false);
 export const migrationShowPlan = ref(false);
-export const migrationDiscardConfirm = ref(false);
+export const migrationRunning = computed(() =>
+  migrationTask.value?.phase === "copying" || migrationTask.value?.phase === "verifying",
+);
 
 /* ── 计算 ── */
 export const selected = computed(() => versions.value.find((v) => v.id === selectedId.value) ?? null);
@@ -274,12 +270,6 @@ export function humanTime(unix: number): string {
 }
 
 /* ── 视觉辅助 ── */
-export function cubeColors(loader: string) {
-  if (loader === "fabric") return { top: "#d9cba0", left: "#b3a67f", right: "#8f8462" };
-  if (loader === "forge") return { top: "#7fa8e0", left: "#6386b4", right: "#4a678d" };
-  if (loader === "neoforge") return { top: "#e0955f", left: "#b97a4c", right: "#8f5d39" };
-  return { top: "#5fa84e", left: "#9c6b3f", right: "#7a5130" };
-}
 export function loaderLabel(loader: string | null) {
   if (loader === "fabric") return "Fabric";
   if (loader === "forge") return "Forge";
@@ -287,24 +277,10 @@ export function loaderLabel(loader: string | null) {
   if (loader === "quilt") return "Quilt";
   return "原版";
 }
-export function loaderColor(loader: string) {
-  if (loader === "fabric") return "var(--fabric)";
-  if (loader === "forge") return "var(--forge)";
-  if (loader === "neoforge") return "var(--neo)";
-  return "var(--muted)";
-}
-export function chipStyle(loader: string) {
-  if (loader === "fabric") return "color: var(--fabric); background: rgba(217,203,160,.12)";
-  if (loader === "forge") return "color: var(--forge); background: rgba(127,168,224,.12)";
-  if (loader === "neoforge") return "color: var(--neo); background: rgba(224,149,95,.12)";
-  return "color: var(--text-2); background: var(--panel-3)";
-}
 
 /* ── 页面切换 ── */
 export function go(p: PageKey) {
   page.value = p;
-  if (p === "install") loadRemote();
-  if (p === "mods") loadMods();
 }
 export function openSettings(tab: SettingsTab) {
   settingsTab.value = tab;
@@ -375,38 +351,6 @@ export async function loadAccounts() {
   }
 }
 
-/// 粘贴来的地址可能协议/主机大写，规范化成小写（路径保持原样，皮肤站的路径区分大小写）
-export function normalizeAuthlibServer(raw: string): string {
-  const value = raw.trim();
-  try {
-    const url = new URL(value);
-    return url.origin + url.pathname.replace(/\/+$/, "");
-  } catch {
-    return value;
-  }
-}
-
-export async function loginAuthlib(
-  server: string,
-  username: string,
-  password: string,
-): Promise<{ ok: boolean; message: string }> {
-  if (!isTauri) return { ok: false, message: "只能在桌面应用里登录皮肤站" };
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    const normalized = normalizeAuthlibServer(server);
-    const acc = await invoke<Account>("login_authlib", { server: normalized, username, password });
-    await loadAccounts();
-    await loadConfig();
-    pushLog("皮肤站登录成功：" + acc.username);
-    return { ok: true, message: "已登录：" + acc.username };
-  } catch (e) {
-    const message = String(e).replace(/^Error:\s*/, "");
-    pushLog("皮肤站登录失败: " + message);
-    return { ok: false, message };
-  }
-}
-
 /* ── 微软正版登录（Device Code Flow） ── */
 export interface DeviceCodeInfo {
   deviceCode: string;
@@ -424,40 +368,21 @@ export const msLogin = ref({
   message: "",
 });
 
-export async function saveMicrosoftClientId(id: string): Promise<{ ok: boolean; message: string }> {
-  if (!isTauri) return { ok: false, message: "只能在桌面应用里保存" };
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("set_client_id", { clientId: id.trim() });
-    config.value.microsoftClientId = id.trim();
-    configSaved.value.microsoftClientId = id.trim();
-    pushLog("已保存微软 client_id");
-    return { ok: true, message: "已保存" };
-  } catch (e) {
-    const message = String(e).replace(/^Error:\s*/, "");
-    pushLog("保存 client_id 失败: " + message);
-    return { ok: false, message };
-  }
-}
-
 /// 完整登录：请求设备码 → 打开浏览器 → 轮询直到用户在浏览器里完成授权
 export async function loginMicrosoft(): Promise<void> {
+  if (msLogin.value.busy) return;
   if (!isTauri) {
     showToast("只能在桌面应用里登录微软账号");
     return;
   }
-  if (!config.value.microsoftClientId.trim()) {
-    showToast("先填 Azure client_id");
-    return;
-  }
-  const { invoke } = await import("@tauri-apps/api/core");
   msLogin.value = { busy: true, userCode: "", verificationUri: "", message: "" };
   try {
+    const { invoke } = await import("@tauri-apps/api/core");
     const info = await invoke<DeviceCodeInfo>("ms_request_code");
     msLogin.value.userCode = info.userCode;
     msLogin.value.verificationUri = info.verificationUri;
     msLogin.value.message = "在浏览器里输入代码完成授权";
-    pushLog("微软登录：在 " + info.verificationUri + " 输入 " + info.userCode);
+    pushLog("微软登录：请在浏览器中完成授权");
     try {
       await invoke("open_url", { url: info.verificationUri });
     } catch {
@@ -478,6 +403,8 @@ export async function loginMicrosoft(): Promise<void> {
     pushLog("微软登录失败: " + message);
   } finally {
     msLogin.value.busy = false;
+    msLogin.value.userCode = "";
+    msLogin.value.verificationUri = "";
   }
 }
 
@@ -498,32 +425,15 @@ export async function refreshMicrosoftToken(): Promise<boolean> {
   }
 }
 
-export async function doLoginOffline() {
-  const name = nameInput.value.trim();
-  if (!isTauri) {
-    pushLog("浏览器预览模式不能登录");
-    return;
-  }
-  if (!name) return;
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    const acc = await invoke<Account>("login_offline", { username: name });
-    await loadAccounts();
-    nameInput.value = "";
-    pushLog("离线登录：" + acc.username);
-    showToast("已登录 " + acc.username);
-  } catch (e) {
-    pushLog("登录失败: " + String(e));
-  }
-}
-
 export async function switchAccount(index: number) {
   if (!isTauri) return;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
     await invoke("switch_account", { index });
     await loadAccounts();
+    msLogin.value.message = "";
   } catch (e) {
+    showToast("切换失败，请查看日志");
     pushLog("切换账号失败: " + String(e));
   }
 }
@@ -534,7 +444,9 @@ export async function removeAccount(index: number) {
     const { invoke } = await import("@tauri-apps/api/core");
     await invoke("remove_account", { index });
     await loadAccounts();
+    msLogin.value.message = "";
   } catch (e) {
+    showToast("移除失败，请查看日志");
     pushLog("删除账号失败: " + String(e));
   }
 }
@@ -928,13 +840,18 @@ export async function stopGame() {
 }
 
 export async function launch(server?: string) {
+  if (account.value?.kind !== "microsoft") {
+    showToast("需先登录微软账号");
+    openSettings("account");
+    return;
+  }
   const v = selected.value;
   if (!v || launching.value) return;
   launching.value = true;
   if (autoLogs.value) showLogs.value = true;
   status.value = "正在启动 " + v.id;
   running.value = true;
-  pushLog("准备启动 " + v.id + "（账号 " + (account.value?.username ?? "Player") + "）" + (server ? " · 直连 " + server : ""));
+  pushLog("准备启动 " + v.id + "（账号 " + account.value.username + "）" + (server ? " · 直连 " + server : ""));
   try {
     if (isTauri) {
       const { invoke } = await import("@tauri-apps/api/core");
@@ -1467,7 +1384,6 @@ export async function discardMigration() {
   try {
     const { invoke } = await import("@tauri-apps/api/core");
     await invoke("discard_game_migration");
-    migrationDiscardConfirm.value = false;
     migrationTask.value = null;
     showToast("已清理未完成副本");
   } catch (e) {

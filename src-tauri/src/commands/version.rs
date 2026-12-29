@@ -444,6 +444,9 @@ pub async fn launch_game(
 ) -> Result<LaunchReport, String> {
     crate::core::migration_task::ensure_not_running()?;
     paths::validate_id(&version_id)?;
+    // 公开版合规门槛：只有通过微软 OAuth 登录并拿到有效 Minecraft Java 档案的账号才能启动。
+    // 放在任何下载/解压/启动动作之前，且不依赖前端是否隐藏了入口。
+    let launch_account = crate::core::account::launch_account()?;
     let game_dir = paths::game_dir();
     let version = version::load_resolved(&game_dir, &version_id)?;
     // Java 8 的 classpath/native 路径在含非 ASCII 的路径下会失效（ANSI 编码坑），
@@ -522,17 +525,6 @@ pub async fn launch_game(
         .unwrap_or_default();
     jvm_args.push("-Djava.library.path=${natives_directory}".into());
 
-    // 第三方验证（authlib-injector）：注入 javaagent，拦截认证请求转发到私服/皮肤站
-    if !config.authlib_server.trim().is_empty() {
-        let server = config.authlib_server.trim();
-        crate::core::authlib::validate_server(server)?;
-        emit_progress(&app, "准备 authlib-injector", 0, 1);
-        let jar = crate::core::authlib::ensure_jar(&app).await?;
-        jvm_args.push(format!("-javaagent:{}={}", jar.display(), server));
-        push_log(&app, &format!("已注入第三方验证：{server}"));
-        emit_progress(&app, "准备 authlib-injector", 1, 1);
-    }
-
     let mut final_jvm = {
         let vars = args::jvm_vars(&natives_dir, &libraries_dir, &cp);
         args::expand(&jvm_args, &vars)
@@ -555,21 +547,10 @@ pub async fn launch_game(
         .or_else(|| version.assets.clone())
         .unwrap_or_else(|| "legacy".into());
 
-    let account = crate::core::account::current_account();
-    let (username, uuid, access_token, user_type) = match &account {
-        Some(a) => (
-            a.username.clone(),
-            a.uuid.clone(),
-            a.access_token.clone(),
-            a.user_type.clone(),
-        ),
-        None => (
-            "Player".to_string(),
-            "00000000000000000000000000000000".to_string(),
-            "0".to_string(),
-            "legacy".to_string(),
-        ),
-    };
+    let username = launch_account.username.clone();
+    let uuid = launch_account.uuid.clone();
+    let access_token = launch_account.access_token.clone();
+    let user_type = launch_account.user_type.clone();
 
     // 快照/旧版要把自己的 type 传下去，别一律当 release
     let version_type = if version.version_type.is_empty() {

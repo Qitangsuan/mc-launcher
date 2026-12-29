@@ -1,6 +1,5 @@
 use crate::core::account::{self, Account, AccountStore};
-use crate::core::config;
-use crate::core::microsoft::{self, DeviceCodeInfo};
+use crate::core::microsoft::{self, DeviceCodeInfo, APP_CLIENT_ID};
 
 #[tauri::command]
 pub fn get_account() -> Result<Option<Account>, String> {
@@ -25,34 +24,12 @@ pub fn remove_account(index: usize) -> Result<Option<Account>, String> {
 }
 
 #[tauri::command]
-pub fn login_offline(username: String) -> Result<Account, String> {
-    let username = username.trim().to_string();
-    account::validate_username(&username)?;
-
-    let acc = Account {
-        uuid: account::offline_uuid(&username),
-        username,
-        access_token: "0".into(),
-        user_type: "legacy".into(),
-        kind: "offline".into(),
-        refresh_token: None,
-        auth_server: String::new(),
-    };
-    account::upsert(acc)
-}
-
-#[tauri::command]
 pub fn logout() -> Result<(), String> {
     let store = account::load_store();
     if store.accounts.is_empty() {
         return Ok(());
     }
     account::remove(store.current)
-}
-
-#[tauri::command]
-pub fn get_client_id() -> Result<String, String> {
-    Ok(config::load().microsoft_client_id)
 }
 
 #[tauri::command]
@@ -86,9 +63,14 @@ pub fn open_url(url: String) -> Result<(), String> {
 }
 
 /// 打开 mods 目录（不存在就建一个）
+/// 传了 version_id 就按该实例解析（尊重版本隔离），与 scan_mods / launch_game 使用同一工作目录；
+/// 没传时退回游戏根目录下的 mods。
 #[tauri::command]
-pub fn open_mods_dir() -> Result<String, String> {
-    let mods = crate::core::paths::game_dir().join("mods");
+pub fn open_mods_dir(version_id: Option<String>) -> Result<String, String> {
+    let mods = match version_id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+        Some(id) => crate::core::mods::mods_dir_for(id)?,
+        None => crate::core::paths::game_dir().join("mods"),
+    };
     std::fs::create_dir_all(&mods).map_err(|e| format!("创建 mods 目录失败: {e}"))?;
 
     #[cfg(windows)]
@@ -103,19 +85,8 @@ pub fn open_mods_dir() -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn set_client_id(client_id: String) -> Result<(), String> {
-    let mut cfg = config::load();
-    cfg.microsoft_client_id = client_id.trim().to_string();
-    config::save(&cfg)
-}
-
-#[tauri::command]
 pub async fn ms_request_code() -> Result<DeviceCodeInfo, String> {
-    let cfg = config::load();
-    if cfg.microsoft_client_id.is_empty() {
-        return Err("还没配置微软 client_id，先在账号面板里填上".into());
-    }
-    microsoft::request_device_code(&cfg.microsoft_client_id).await
+    microsoft::request_device_code(APP_CLIENT_ID).await
 }
 
 #[tauri::command]
@@ -124,58 +95,18 @@ pub async fn ms_complete_login(
     interval: u64,
     expires_in: u64,
 ) -> Result<Account, String> {
-    let cfg = config::load();
-    let acc = microsoft::complete_login(
-        &cfg.microsoft_client_id,
-        &device_code,
-        interval,
-        expires_in,
-    )
-    .await?;
+    let acc = microsoft::complete_login(APP_CLIENT_ID, &device_code, interval, expires_in).await?;
     account::upsert(acc)
 }
 
 #[tauri::command]
 pub async fn ms_refresh() -> Result<Account, String> {
-    let cfg = config::load();
     let Some(existing) = account::current_account() else {
         return Err("没有已保存的账号".into());
     };
     let Some(refresh_token) = existing.refresh_token.clone() else {
         return Err("这个账号没有 refresh token，重新登录一次".into());
     };
-    let acc = microsoft::refresh_microsoft_token(&cfg.microsoft_client_id, &refresh_token).await?;
+    let acc = microsoft::refresh_microsoft_token(APP_CLIENT_ID, &refresh_token).await?;
     account::upsert(acc)
-}
-
-/// 用皮肤站账号登录（第三方 Yggdrasil），成功后直接切到该账号。
-#[tauri::command]
-pub async fn login_authlib(
-    server: String,
-    username: String,
-    password: String,
-) -> Result<Account, String> {
-    let server = server.trim().to_string();
-    let username = username.trim().to_string();
-    if username.is_empty() || password.is_empty() {
-        return Err("皮肤站账号和密码不能为空".into());
-    }
-    let profile = crate::core::authlib::authenticate(&server, &username, &password).await?;
-    let acc = Account {
-        username: profile.name,
-        uuid: profile.uuid,
-        access_token: profile.access_token,
-        user_type: "mojang".into(),
-        kind: "authlib".into(),
-        refresh_token: None,
-        auth_server: server.clone(),
-    };
-    let saved = account::upsert(acc)?;
-    // 启动时的注入必须和登录用的皮肤站一致，否则 token 对不上
-    let mut cfg = config::load();
-    if cfg.authlib_server.trim() != server {
-        cfg.authlib_server = server;
-        config::save(&cfg)?;
-    }
-    Ok(saved)
 }

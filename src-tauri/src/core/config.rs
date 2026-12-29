@@ -17,6 +17,8 @@ fn default_concurrency() -> u32 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LauncherConfig {
+    /// 历史字段（旧版允许用户自行填 Azure client_id）。公开版登录固定使用内置 APP_CLIENT_ID，
+    /// 此字段不再参与登录，只为兼容旧 config.json 的反序列化/序列化保留。
     #[serde(default)]
     pub microsoft_client_id: String,
 
@@ -49,8 +51,7 @@ pub struct LauncherConfig {
     #[serde(default = "default_concurrency")]
     pub download_concurrency: u32,
 
-    /// 第三方验证服务器（authlib-injector），空 = 不启用。
-    /// 填了之后启动会注入 `-javaagent:authlib-injector.jar=<地址>`。
+    /// 历史字段（旧版第三方皮肤站 authlib-injector）。公开版不再启用，只为兼容旧 config.json 保留。
     #[serde(default)]
     pub authlib_server: String,
 

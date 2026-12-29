@@ -328,7 +328,7 @@ pub async fn install(
         emit(app, "下载 installer");
 
         let client = reqwest::Client::builder()
-            .user_agent("MCLauncher/0.1")
+        .user_agent("Norite/0.1")
             .timeout(std::time::Duration::from_secs(900))
             .build()
             .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))?;

@@ -1,11 +1,14 @@
-//! 账号管理（支持多账号）。
+//! 账号管理（公开版：只支持 Microsoft 正版账号）。
 //!
-//! 离线登录的 UUID 必须和 Java 的 `UUID.nameUUIDFromBytes(("OfflinePlayer:" + name).getBytes())`
-//! 完全一致，否则存档/服务器认不出同一个人。那是「MD5 后手动打版本位」，
-//! 不是普通的 UUID v3（uuid crate 的 v3 会额外拼命名空间字节，对不上）。
+//! 合规口径：公开版不提供离线/皮肤站登录，也不会用未验证所有权的账号启动游戏。
+//! 历史 `account.json` 里可能残留旧的 offline/authlib 条目：读取时只过滤暴露给
+//! 前端的 Microsoft 正版账号、不原地改写旧文件；首次保存时把旧文件副本留作备份。
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+
+const LOGIN_REQUIRED: &str =
+    "需要先登录拥有 Minecraft: Java 版的 Microsoft 账号才能启动游戏（公开版不支持离线或第三方账号）";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -14,12 +17,12 @@ pub struct Account {
     pub uuid: String,
     pub access_token: String,
     pub user_type: String,
-    /// offline / microsoft
+    /// 只会使用 "microsoft"；保留旧值是为了读取旧文件时识别并过滤掉。
     pub kind: String,
     /// 微软账号才有，用来刷新 access token
     #[serde(default)]
     pub refresh_token: Option<String>,
-    /// 皮肤站地址；kind = authlib 时有效，启动时用它确定注入的认证服务器
+    /// 历史字段（旧皮肤站地址）；公开版不再使用，仅为兼容反序列化旧 account.json 保留。
     #[serde(default)]
     pub auth_server: String,
 }
@@ -37,34 +40,83 @@ fn account_path() -> PathBuf {
     crate::core::paths::launcher_dir().join("account.json")
 }
 
+/// 是否是通过微软 OAuth 登录、拿到过 Minecraft Java 档案的正版账号。
+/// `microsoft::complete_login` 只有在这两步都成功之后才会构造 kind=microsoft / user_type=msa。
+fn is_verified_microsoft(account: &Account) -> bool {
+    account.kind == "microsoft"
+        && account.user_type == "msa"
+        && !account.username.trim().is_empty()
+        && !account.uuid.trim().is_empty()
+        && !account.access_token.trim().is_empty()
+}
+
+/// 把原始存储过滤成公开版可见的 Microsoft 账号列表，并重映射当前账号下标。
+fn public_store(raw: &AccountStore) -> AccountStore {
+    let mut accounts = Vec::new();
+    let mut current = 0;
+    let mut found_current = false;
+    for (index, account) in raw.accounts.iter().enumerate() {
+        if !is_verified_microsoft(account) {
+            continue;
+        }
+        if index == raw.current {
+            current = accounts.len();
+            found_current = true;
+        }
+        accounts.push(account.clone());
+    }
+    if accounts.is_empty() {
+        return AccountStore::default();
+    }
+    if !found_current {
+        current = 0;
+    }
+    AccountStore { accounts, current }
+}
+
+fn parse_store(text: &str) -> Option<AccountStore> {
+    if let Ok(store) = serde_json::from_str::<AccountStore>(text) {
+        if !store.accounts.is_empty() {
+            return Some(store);
+        }
+    }
+    // 兼容旧版本的单账号格式
+    serde_json::from_str::<Account>(text).ok().map(|single| AccountStore {
+        accounts: vec![single],
+        current: 0,
+    })
+}
+
 pub fn load_store() -> AccountStore {
     let Ok(text) = std::fs::read_to_string(account_path()) else {
         return AccountStore::default();
     };
-
-    if let Ok(store) = serde_json::from_str::<AccountStore>(&text) {
-        if !store.accounts.is_empty() {
-            return store;
-        }
-    }
-
-    // 兼容旧版本的单账号格式
-    if let Ok(single) = serde_json::from_str::<Account>(&text) {
-        return AccountStore {
-            accounts: vec![single],
-            current: 0,
-        };
-    }
-
-    AccountStore::default()
+    parse_store(&text)
+        .map(|raw| public_store(&raw))
+        .unwrap_or_default()
 }
 
 pub fn save_store(store: &AccountStore) -> Result<(), String> {
     let dir = crate::core::paths::launcher_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建配置目录失败: {e}"))?;
-    let text =
-        serde_json::to_string_pretty(store).map_err(|e| format!("序列化账号失败: {e}"))?;
-    std::fs::write(account_path(), text).map_err(|e| format!("写入账号失败: {e}"))
+    let target = account_path();
+
+    // 公开版第一次写回时，旧文件里的离线/皮肤站账号先留一份原样副本，避免静默丢失用户历史记录。
+    if let Ok(old_text) = std::fs::read_to_string(&target) {
+        let has_legacy = parse_store(&old_text)
+            .map(|raw| raw.accounts.iter().any(|a| !is_verified_microsoft(a)))
+            .unwrap_or(false);
+        if has_legacy {
+            let backup = dir.join("account.json.pre-public.bak");
+            if !backup.exists() {
+                let _ = std::fs::copy(&target, &backup);
+            }
+        }
+    }
+
+    let clean = public_store(store);
+    let text = serde_json::to_string_pretty(&clean).map_err(|e| format!("序列化账号失败: {e}"))?;
+    std::fs::write(target, text).map_err(|e| format!("写入账号失败: {e}"))
 }
 
 pub fn current_account() -> Option<Account> {
@@ -72,8 +124,30 @@ pub fn current_account() -> Option<Account> {
     store.accounts.get(store.current).cloned()
 }
 
-/// 添加或更新账号（同名同 UUID 视为同一个），并切到它
+/// 启动前在核心层强制校验的账号门槛（前端隐藏入口不能替代这一层）。
+fn verified_launch_account(store: &AccountStore) -> Result<Account, String> {
+    let account = store
+        .accounts
+        .get(store.current)
+        .cloned()
+        .ok_or_else(|| LOGIN_REQUIRED.to_string())?;
+    if !is_verified_microsoft(&account) {
+        return Err(LOGIN_REQUIRED.to_string());
+    }
+    Ok(account)
+}
+
+/// 取当前可用于启动的账号；未登录、离线或第三方账号一律拒绝。
+pub fn launch_account() -> Result<Account, String> {
+    let store = load_store();
+    verified_launch_account(&store)
+}
+
+/// 添加或更新 Microsoft 账号（同 UUID 视为同一账号），并切到它。
 pub fn upsert(account: Account) -> Result<Account, String> {
+    if !is_verified_microsoft(&account) {
+        return Err("只允许保存已验证的 Microsoft 正版账号".into());
+    }
     let mut store = load_store();
     match store.accounts.iter().position(|a| a.uuid == account.uuid) {
         Some(index) => {
@@ -117,123 +191,96 @@ pub fn remove(index: usize) -> Result<(), String> {
     save_store(&store)
 }
 
-/// 和 Java 的 nameUUIDFromBytes 逐字节等价
-pub fn offline_uuid(username: &str) -> String {
-    let mut bytes: [u8; 16] = md5::compute(format!("OfflinePlayer:{username}").as_bytes()).0;
-
-    bytes[6] = (bytes[6] & 0x0f) | 0x30; // version 3
-    bytes[8] = (bytes[8] & 0x3f) | 0x80; // IETF variant
-
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[0..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..32]
-    )
-}
-
-pub fn validate_username(name: &str) -> Result<(), String> {
-    let len = name.chars().count();
-    if len == 0 {
-        return Err("用户名不能为空".into());
-    }
-    if len > 16 {
-        return Err("用户名最多 16 个字符".into());
-    }
-    if !name
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '_')
-    {
-        return Err("用户名只能包含字母、数字和下划线".into());
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // ---------- offline_uuid ----------
-
-    #[test]
-    fn offline_uuid_matches_java_for_steve() {
-        // 参考值用 JDK 的 UUID.nameUUIDFromBytes(("OfflinePlayer:Steve").getBytes()) 验过：
-        // 必须是这个 UUID，否则服务器/存档认不出和正版 Java 启动器同一个玩家
-        assert_eq!(
-            offline_uuid("Steve"),
-            "5627dd98-e6be-3c21-b8a8-e92344183641"
-        );
-    }
-
-    #[test]
-    fn offline_uuid_matches_java_for_alex() {
-        // 第二个参考值，确认不是碰巧对上 Steve 一个
-        assert_eq!(
-            offline_uuid("Alex"),
-            "36532b5e-c442-3dbb-a24c-c7e55d0f979a"
-        );
-    }
-
-    #[test]
-    fn offline_uuid_differs_per_username() {
-        // 不同用户名必须给出不同 UUID
-        assert_ne!(offline_uuid("Steve"), offline_uuid("Alex"));
-        // 大小写敏感（Java 侧同样区分大小写）
-        assert_ne!(offline_uuid("Steve"), offline_uuid("steve"));
-        // 结果格式固定为 8-4-4-4-12 且版本位是 3、variant 是 IETF(10xx)
-        let uuid = offline_uuid("Steve");
-        let groups: Vec<&str> = uuid.split('-').collect();
-        assert_eq!(groups.len(), 5);
-        assert_eq!(groups[0].len(), 8);
-        assert_eq!(groups[1].len(), 4);
-        assert_eq!(groups[2].len(), 4);
-        assert_eq!(groups[3].len(), 4);
-        assert_eq!(groups[4].len(), 12);
-        assert!(groups[2].starts_with('3'), "版本位应该是 3：{uuid}");
-        assert!(
-            groups[3].starts_with('8') || groups[3].starts_with('9') || groups[3].starts_with('a') || groups[3].starts_with('b'),
-            "variant 位应该是 8/9/a/b：{uuid}"
-        );
-    }
-
-    // ---------- validate_username ----------
-
-    #[test]
-    fn validate_username_rejects_empty() {
-        // 空串必须拒绝
-        assert!(validate_username("").is_err());
-    }
-
-    #[test]
-    fn validate_username_rejects_too_long() {
-        // 16 个字符是上限，17 个必须拒绝
-        let sixteen = "a".repeat(16);
-        assert!(validate_username(&sixteen).is_ok());
-        let seventeen = "a".repeat(17);
-        assert!(validate_username(&seventeen).is_err());
-    }
-
-    #[test]
-    fn validate_username_rejects_illegal_characters() {
-        // 只允许 ASCII 字母、数字和下划线
-        for bad in ["Steve-1", "Steve 1", "Steve!", "史蒂夫", "a.b", "a@b"] {
-            assert!(
-                validate_username(bad).is_err(),
-                "{bad} 不应该通过校验"
-            );
+    fn account(kind: &str, user_type: &str, name: &str, uuid: &str, token: &str) -> Account {
+        Account {
+            username: name.into(),
+            uuid: uuid.into(),
+            access_token: token.into(),
+            user_type: user_type.into(),
+            kind: kind.into(),
+            refresh_token: if kind == "microsoft" { Some("refresh".into()) } else { None },
+            auth_server: if kind == "authlib" { "https://example.invalid/api/yggdrasil".into() } else { String::new() },
         }
     }
 
     #[test]
-    fn validate_username_accepts_normal_names() {
-        // 正常用户名通过
-        for good in ["Steve", "Alex", "Player_01", "_", "a"] {
-            assert!(validate_username(good).is_ok(), "{good} 应该通过校验");
-        }
-        // 16 个字符刚好是边界值
-        assert!(validate_username("0123456789abcdef").is_ok());
+    fn public_store_keeps_only_verified_microsoft_accounts() {
+        let raw = AccountStore {
+            accounts: vec![
+                account("offline", "legacy", "Steve", "offline-uuid", "0"),
+                account("authlib", "mojang", "Alex", "authlib-uuid", "third-party-token"),
+                account("microsoft", "msa", "Owner", "ms-uuid", "mc-token"),
+            ],
+            current: 1,
+        };
+        let filtered = public_store(&raw);
+        assert_eq!(filtered.accounts.len(), 1);
+        assert_eq!(filtered.accounts[0].username, "Owner");
+        assert_eq!(filtered.current, 0, "原当前是第三方账号时应回退到第一个正版账号");
+    }
+
+    #[test]
+    fn public_store_remaps_current_microsoft_index() {
+        let raw = AccountStore {
+            accounts: vec![
+                account("offline", "legacy", "Steve", "offline-uuid", "0"),
+                account("microsoft", "msa", "Owner1", "ms-1", "token-1"),
+                account("microsoft", "msa", "Owner2", "ms-2", "token-2"),
+            ],
+            current: 2,
+        };
+        let filtered = public_store(&raw);
+        assert_eq!(filtered.accounts.len(), 2);
+        assert_eq!(filtered.current, 1);
+        assert_eq!(filtered.accounts[filtered.current].username, "Owner2");
+    }
+
+    #[test]
+    fn public_store_rejects_incomplete_or_spoofed_microsoft_entries() {
+        let raw = AccountStore {
+            accounts: vec![
+                account("microsoft", "legacy", "WrongType", "u1", "token"),
+                account("microsoft", "msa", "EmptyToken", "u2", ""),
+                account("microsoft", "msa", "", "u3", "token"),
+                account("microsoft", "msa", "NoUuid", "", "token"),
+            ],
+            current: 0,
+        };
+        let filtered = public_store(&raw);
+        assert!(filtered.accounts.is_empty());
+        assert_eq!(filtered.current, 0);
+    }
+
+    #[test]
+    fn launch_gate_requires_a_verified_microsoft_account() {
+        assert!(verified_launch_account(&AccountStore::default()).is_err());
+        let offline = AccountStore {
+            accounts: vec![account("offline", "legacy", "Steve", "u", "0")],
+            current: 0,
+        };
+        assert!(verified_launch_account(&offline).is_err());
+        let authlib = AccountStore {
+            accounts: vec![account("authlib", "mojang", "Alex", "u", "tok")],
+            current: 0,
+        };
+        assert!(verified_launch_account(&authlib).is_err());
+        let valid = AccountStore {
+            accounts: vec![account("microsoft", "msa", "Owner", "u", "tok")],
+            current: 0,
+        };
+        let ok = verified_launch_account(&valid).expect("已验证正版账号应通过启动门槛");
+        assert_eq!(ok.username, "Owner");
+    }
+
+    #[test]
+    fn upsert_rejects_legacy_or_incomplete_accounts() {
+        let legacy = account("offline", "legacy", "Steve", "u", "0");
+        assert!(upsert(legacy).is_err());
+        let incomplete = account("microsoft", "msa", "Owner", "u", "");
+        assert!(upsert(incomplete).is_err());
     }
 }
